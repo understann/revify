@@ -146,6 +146,8 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
 
     this.intakeLowFilter = new StateVariableFilter();
     this.intakeHighFilter = new StateVariableFilter();
+    this.intakeGulpFilter = new StateVariableFilter();
+    this.intakeAirFilter = new StateVariableFilter();
     this.exhaustMidRes = new StateVariableFilter();
     this.exhaustHighRes = new StateVariableFilter();
     this.wallResFilter = new StateVariableFilter();
@@ -179,11 +181,11 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.p1 = 0;
     this.p2 = 0;
 
-    // Mechanical, starter & turbo oscillators
-    this.gearWhinePhase = 0;
+    // Starter & turbo oscillators (no pure-sine valvetrain or straight-cut gear whine!)
     this.starterPhase = 0;
-    this.valvetrainPhase = 0;
     this.turboPhase = 0;
+    this.prevSmoothThrottle = 0;
+    this.throttleSnapEnv = 0;
 
     // Transients (smooth attack-decay overrun burble + shift bark + BOV)
     this.popEnv = 0;
@@ -258,12 +260,16 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.dcY = 0;
     this.intakeLowFilter.reset();
     this.intakeHighFilter.reset();
+    this.intakeGulpFilter.reset();
+    this.intakeAirFilter.reset();
     this.exhaustMidRes.reset();
     this.exhaustHighRes.reset();
     this.wallResFilter.reset();
     this.turboNoiseFilter.reset();
     this.bovFilter.reset();
     this.popFilter.reset();
+    this.throttleSnapEnv = 0;
+    this.prevSmoothThrottle = 0;
     this.buffersCleared = true;
   }
 
@@ -494,88 +500,84 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
         const tailOut = mergedExhaust - this.lpTail * (pipe.wgFeedback * 0.62);
         this.tailpipeWG.write(tailOut);
 
-        // Engine formants + Pipe Metallurgy Wall Resonator (Stainless vs Titanium vs Inconel)
+        // Engine formants + Pipe Metallurgy Wall Resonator (warm organic Q, zero drill whistling)
         const midFormantHz = this.exhaustMidFormantBaseHz + rpmNorm * (cylCount === 12 ? 680 : 480);
-        const highFormantHz = this.exhaustHighFormantBaseHz + rpmNorm * (cylCount === 12 ? 1950 : 1550);
-        const midRes = this.exhaustMidRes.process(tailOut, midFormantHz, cylCount === 12 ? 2.5 : 2.2, sr).band;
-        const highRes = this.exhaustHighRes.process(tailOut, highFormantHz, cylCount === 12 ? 2.9 : 2.6, sr).band;
+        const highFormantHz = this.exhaustHighFormantBaseHz + rpmNorm * (cylCount === 12 ? 1850 : 1450);
+        const midRes = this.exhaustMidRes.process(tailOut, midFormantHz, 1.55, sr).band;
+        const highRes = this.exhaustHighRes.process(tailOut, highFormantHz, 1.85, sr).band;
 
-        // Material wall resonance (thin-wall Titanium/Inconel metallic shimmer scales with gas velocity)
-        const wallHz = pipe.wallResHz * (0.85 + rpmNorm * 0.35);
-        const wallRing = this.wallResFilter.process(tailOut, wallHz, pipe.wallResQ, sr).band;
+        // Material wall resonance (Stainless vs Titanium vs Inconel)
+        const wallHz = pipe.wallResHz * (0.86 + rpmNorm * 0.30);
+        const wallRing = this.wallResFilter.process(tailOut, wallHz, Math.min(2.2, pipe.wallResQ), sr).band;
 
         this.mufflerLp += (tailOut - this.mufflerLp) * pipe.mufflerCut;
         const exhaustShaped =
-          this.mufflerLp * 0.74 +
-          midRes * (0.34 + rpmNorm * 0.28) * pipe.exhaustBright +
-          highRes * (0.16 + rpmNorm * rpmNorm * (cylCount === 12 ? 0.54 : 0.44)) * pipe.exhaustBright +
-          wallRing * pipe.wallResGain * (0.35 + rpmNorm * 0.85) +
+          this.mufflerLp * 0.78 +
+          midRes * (0.36 + rpmNorm * 0.26) * pipe.exhaustBright +
+          highRes * (0.14 + rpmNorm * rpmNorm * (cylCount === 12 ? 0.48 : 0.38)) * pipe.exhaustBright +
+          wallRing * pipe.wallResGain * (0.30 + rpmNorm * 0.72) +
           overrunBurble;
 
-        // Intake resonance (strictly gated to running state)
+        // 3-Layer Visceral Intake Induction Synthesizer (Throttle-Snap Gulp + Carbon Plenum + Air Suction)
         let intakeSound = 0;
         if (this.lifecycle === 'running' && this.rpm > 150) {
-          const throttleCurve = Math.pow(this.throttle, 1.32);
-          const lowPlenumHz = (cylCount === 12 ? 240 : 185) + rpmNorm * (cylCount === 12 ? 240 : 165);
+          const dThrottle = Math.max(0, this.throttle - this.prevSmoothThrottle);
+          this.prevSmoothThrottle = this.throttle;
+          if (dThrottle > 0.00015) {
+            this.throttleSnapEnv = Math.min(1.2, this.throttleSnapEnv + dThrottle * 65);
+          }
+          this.throttleSnapEnv *= 0.9994; // ~135ms hollow airbox gulp tail
+
+          const throttleCurve = Math.pow(this.throttle, 1.15);
+          const lowPlenumHz = (cylCount === 12 ? 235 : 175) + rpmNorm * (cylCount === 12 ? 230 : 185);
           const highPlenumHz =
             this.intakeSweepBaseHz + rpmNorm * (this.intakeSweepTopHz - this.intakeSweepBaseHz);
           const stage2Open = Math.min(1, Math.max(0, (this.rpm - this.intakeStage2StartRpm) / 1800));
 
-          const inLow = this.intakeLowFilter.process(intakeExcite, lowPlenumHz, 3.1, sr).band;
-          const inHigh = this.intakeHighFilter.process(
-            intakeExcite,
-            highPlenumHz,
-            cylCount === 12 ? 4.2 : 3.8,
-            sr
-          ).band;
+          // Layer A: Deep hollow carbon plenum / ITB Helmholtz resonance (wide organic Q = 1.75 / 2.1)
+          const inLow = this.intakeLowFilter.process(intakeExcite, lowPlenumHz, 1.75, sr).band;
+          const inHigh = this.intakeHighFilter.process(intakeExcite, highPlenumHz, 2.1, sr).band;
+
+          // Layer B: Throttle-snap airbox gulp ("BWAAAH!" when stomping throttle open)
+          const gulpSource = (intakeExcite * 0.8 + pink * 1.35) * this.throttleSnapEnv;
+          const gulpSound = this.intakeGulpFilter.process(gulpSource, 165 + rpmNorm * 180, 1.6, sr).band;
+
+          // Layer C: Broadband high-velocity air suction rushing into throttle bodies
+          const airFlowRaw = (pink * 0.72 + white * 0.28) * (0.45 + Math.abs(intakeExcite) * 0.85);
+          const airFlowHz = 540 + rpmNorm * 1050 + throttleCurve * 320;
+          const airSuction =
+            this.intakeAirFilter.process(airFlowRaw, airFlowHz, 1.15, sr).band *
+            throttleCurve *
+            (0.28 + rpmNorm * 0.72);
+
           intakeSound =
-            (inLow * 0.32 + inHigh * (0.16 + stage2Open * 0.48)) *
-            (0.08 + throttleCurve * 0.92);
+            (inLow * 0.56 + inHigh * (0.24 + stage2Open * 0.52)) * (0.10 + throttleCurve * 0.90) +
+            gulpSound * 0.65 +
+            airSuction * 0.52;
         }
 
-        // Hot-V Twin-Turbo Spool Whine + BOV Flutter (Lamborghini Temerario)
+        // Hot-V Twin-Turbo Aerodynamic Spool + BOV Flutter (Lamborghini Temerario)
         let turboSound = 0;
         if (this.isTwinTurbo && this.lifecycle === 'running') {
           const boostNorm = this.maxBoostBar > 0 ? Math.min(1, Math.max(0, this.boost / this.maxBoostBar)) : 0;
-          if (boostNorm > 0.03) {
-            const turboFreq = 1650 + boostNorm * 4650 + rpmNorm * 650;
-            this.turboPhase = (this.turboPhase + (TWO_PI * Math.min(7200, turboFreq)) / sr) % TWO_PI;
-            const spoolSine =
-              (Math.sin(this.turboPhase) * 0.65 + Math.sin(this.turboPhase * 1.98) * 0.25) *
-              boostNorm *
-              0.085;
+          if (boostNorm > 0.04) {
+            const turboFreq = 1850 + boostNorm * 4100 + rpmNorm * 550;
+            this.turboPhase = (this.turboPhase + (TWO_PI * Math.min(6800, turboFreq)) / sr) % TWO_PI;
+            // Subtle aerodynamic whistle dominated by pressurized air rush (not a pure drill sine!)
+            const spoolSine = Math.sin(this.turboPhase) * boostNorm * boostNorm * 0.022;
             const airRush =
-              this.turboNoiseFilter.process(white, 2200 + boostNorm * 2400, 1.8, sr).band *
+              this.turboNoiseFilter.process(white, 2100 + boostNorm * 2200, 1.35, sr).band *
               boostNorm *
-              0.16;
+              0.24;
             turboSound += spoolSine + airRush;
           }
 
           if (this.bovEnv > 0.002) {
-            // Classic compressor surge / BOV flutter (~18 Hz choppy modulation)
             this.bovModPhase = (this.bovModPhase + (TWO_PI * 18.5) / sr) % TWO_PI;
             const flutterGate = 0.45 + 0.55 * Math.sin(this.bovModPhase);
-            const bovAir = this.bovFilter.process(white, 2450, 2.8, sr).band;
-            turboSound += bovAir * this.bovEnv * flutterGate * 0.48;
-            this.bovEnv *= 0.99985; // ~260ms flutter decay
-          }
-        }
-
-        // Valvetrain & gearbox whine (strictly gated off when engine is stopped or below 180 RPM!)
-        let valvetrain = 0;
-        let gearWhine = 0;
-        if (this.lifecycle === 'running' && this.rpm > 180) {
-          const valveOrder = cylCount === 12 ? 24 : cylCount === 8 ? 20 : 18;
-          const valveFreq = Math.min(6200, (this.rpm / 60) * valveOrder);
-          this.valvetrainPhase = (this.valvetrainPhase + (TWO_PI * valveFreq) / sr) % TWO_PI;
-          valvetrain = Math.sin(this.valvetrainPhase) * (0.01 + rpmNorm * 0.02);
-
-          if (this.gear > 0 && this.speedKmh > 5) {
-            const whineFreq = 260 + this.speedKmh * (9.2 - this.gear * 0.65);
-            this.gearWhinePhase =
-              (this.gearWhinePhase + (TWO_PI * Math.min(5000, whineFreq)) / sr) % TWO_PI;
-            const whineGain = Math.min(1, this.speedKmh / 150) * (0.012 + Math.abs(this.load) * 0.016);
-            gearWhine = Math.sin(this.gearWhinePhase) * whineGain;
+            const bovAir = this.bovFilter.process(white, 2350, 2.2, sr).band;
+            turboSound += bovAir * this.bovEnv * flutterGate * 0.46;
+            this.bovEnv *= 0.99985;
           }
         }
 
@@ -584,15 +586,11 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
           exhaustShaped * 0.72 +
           intakeSound * this.intakeGain +
           turboSound +
-          valvetrain +
-          gearWhine +
           stereoSpread;
         const rawR =
           exhaustShaped * 0.72 +
           intakeSound * this.intakeGain +
-          turboSound +
-          valvetrain +
-          gearWhine -
+          turboSound -
           stereoSpread;
 
         const drive = (cylCount === 12 ? 1.18 : 1.24) + rpmNorm * 0.42 + this.throttle * 0.34;
