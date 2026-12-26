@@ -2,7 +2,6 @@ import './styles/main.css';
 import {
   AcousticSpace,
   ENGINE_LIST,
-  EXHAUST_PIPES,
   EXHAUST_PIPE_LIST,
   EngineId,
   EngineProfile,
@@ -143,17 +142,8 @@ function bootstrap(): void {
   const spectrumTitle = document.getElementById('spectrum-title');
   const telemIntakeLabel = document.getElementById('telem-intake-label');
 
-  // Bottom Spotify Player Bar refs
-  const playerCover = document.getElementById('player-cover');
-  const playerTitle = document.getElementById('player-title');
-  const playerSub = document.getElementById('player-sub');
-  const playerDownshift = document.getElementById('player-downshift');
-  const playerUpshift = document.getElementById('player-upshift');
   const ignitionBtn = document.getElementById('ignition-btn') as HTMLButtonElement | null;
-  const ignitionIcon = document.getElementById('ignition-icon');
-  const scrubberRpm = document.getElementById('scrubber-rpm');
-  const scrubberMax = document.getElementById('scrubber-max');
-  const scrubberFill = document.getElementById('scrubber-fill');
+  const ignitionLabel = document.getElementById('ignition-label');
 
   const statusText = document.getElementById('engine-status-text');
   const telemPower = document.getElementById('telem-power');
@@ -165,7 +155,6 @@ function bootstrap(): void {
   const barBrake = document.getElementById('bar-brake') as HTMLElement | null;
   const barClutch = document.getElementById('bar-clutch') as HTMLElement | null;
   const pedalClutch = document.getElementById('pedal-clutch') as HTMLElement | null;
-  const keybarClutch = document.getElementById('keybar-clutch') as HTMLElement | null;
   const volumeSlider = document.getElementById('volume-slider') as HTMLInputElement | null;
 
   if (pipeSelect) {
@@ -180,7 +169,6 @@ function bootstrap(): void {
     pipeSelect.addEventListener('change', () => {
       activePipe = pipeSelect.value as ExhaustPipeId;
       audio.setExhaustPipe(activePipe);
-      if (playerSub) playerSub.textContent = EXHAUST_PIPES[activePipe].name;
     });
   }
 
@@ -192,14 +180,6 @@ function bootstrap(): void {
     if (gearboxManualBtn) gearboxManualBtn.textContent = profile.transmissions.manual.label;
     if (cutawayTitle) cutawayTitle.textContent = profile.cutawayTitle;
     if (telemIntakeLabel) telemIntakeLabel.textContent = profile.intakeLabel;
-
-    if (playerCover) {
-      playerCover.textContent = profile.tachBadge.slice(0, 4);
-      playerCover.style.background = `linear-gradient(135deg, ${profile.accentColor}, ${profile.redlineColor})`;
-    }
-    if (playerTitle) playerTitle.textContent = `${profile.make} ${profile.model}`;
-    if (playerSub) playerSub.textContent = EXHAUST_PIPES[activePipe].name;
-    if (scrubberMax) scrubberMax.textContent = profile.redlineRpm.toLocaleString();
 
     const [o1, o2, o3] = profile.harmonicOrders;
     if (spectrumTitle) {
@@ -243,10 +223,8 @@ function bootstrap(): void {
     garageView.classList.remove('is-hidden');
     setSidebarActive(null);
     navHome?.classList.add('is-active');
-    if (scrubberFill) scrubberFill.style.width = '0%';
-    if (scrubberRpm) scrubberRpm.textContent = '0';
     ignitionBtn?.classList.remove('is-running');
-    if (ignitionIcon) ignitionIcon.textContent = '▶';
+    if (ignitionLabel) ignitionLabel.textContent = 'Start Engine';
   };
 
   setSidebarActive = renderGarageAndSidebar(enterCockpit);
@@ -254,23 +232,12 @@ function bootstrap(): void {
   navHome?.addEventListener('click', returnToGarage);
 
   const toggleIgnition = () => {
-    if (activeView === 'garage') {
-      // Pressing Play from the Garage opens the default Porsche GT3 cockpit and starts it!
-      enterCockpit(drivetrain.profile.id);
-      drivetrain.toggleIgnition();
-      return;
-    }
+    if (activeView !== 'cockpit') return;
     ensureAudioReady();
     drivetrain.toggleIgnition();
   };
 
   ignitionBtn?.addEventListener('click', toggleIgnition);
-  playerUpshift?.addEventListener('click', () => {
-    if (activeView === 'cockpit') drivetrain.shiftUp();
-  });
-  playerDownshift?.addEventListener('click', () => {
-    if (activeView === 'cockpit') drivetrain.shiftDown();
-  });
 
   volumeSlider?.addEventListener('input', () => {
     audio.setVolume(parseFloat(volumeSlider.value));
@@ -280,14 +247,11 @@ function bootstrap(): void {
     drivetrain.setTransmission(mode);
     const isManual = mode === 'manual';
     pedalClutch?.classList.toggle('is-hidden', !isManual);
-    keybarClutch?.classList.toggle('is-dim', !isManual);
   });
 
   wireSegmentedControl<AcousticSpace>('space-toggle', (space) => {
     audio.setAcousticSpace(space);
   });
-
-  keybarClutch?.classList.add('is-dim');
 
   const controls = new CockpitControls({
     onShiftUp: () => {
@@ -337,13 +301,6 @@ function bootstrap(): void {
       if (barBrake) barBrake.style.width = `${Math.round(snap.brake * 100)}%`;
       if (barClutch) barClutch.style.width = `${Math.round(snap.clutch * 100)}%`;
 
-      // Live Spotify-style RPM Scrubber Bar
-      const rpmPct = Math.min(100, (snap.rpm / snap.profile.redlineRpm) * 100);
-      if (scrubberFill) {
-        scrubberFill.style.width = `${rpmPct.toFixed(1)}%`;
-        scrubberFill.classList.toggle('is-redline', snap.rpm >= snap.profile.warnRpm);
-      }
-
       uiTickAccum += dt;
       if (uiTickAccum >= 0.066) {
         uiTickAccum = 0;
@@ -351,16 +308,18 @@ function bootstrap(): void {
 
         const isOn = snap.lifecycle !== 'off';
         ignitionBtn?.classList.toggle('is-running', isOn);
-        if (ignitionIcon) {
-          ignitionIcon.textContent = isOn ? '■' : '▶';
-        }
-        if (scrubberRpm) {
-          scrubberRpm.textContent = Math.round(snap.rpm).toLocaleString();
+        if (ignitionLabel) {
+          ignitionLabel.textContent =
+            snap.lifecycle === 'cranking'
+              ? 'Cranking...'
+              : isOn
+              ? 'Stop Engine'
+              : 'Start Engine';
         }
 
         if (statusText) {
           if (snap.lifecycle === 'off') {
-            statusText.textContent = 'Ignition Off · Press R or Play';
+            statusText.textContent = 'Ignition Off · Press R or Start Engine';
           } else if (snap.lifecycle === 'cranking') {
             statusText.textContent = `Starter Cranking · ${p.displacementLabel}`;
           } else if (snap.sparkCut) {
