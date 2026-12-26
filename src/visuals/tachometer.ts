@@ -161,8 +161,8 @@ export class EngineTachometer {
       const threshold = p.shiftLightStartRpm + frac * ledSpan;
       const lit = atShiftPoint ? flashOn : this.displayRpm >= threshold;
 
-      let color = '#22C55E';
-      if (i >= 4 && i <= 7) color = p.accentColor;
+      let color = '#FF9A1F';
+      if (i >= 4 && i <= 7) color = '#FF6A00';
       if (i >= 8) color = p.redlineColor;
 
       ctx.beginPath();

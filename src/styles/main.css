@@ -8,8 +8,8 @@
   --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #ffffff;
   --text-muted: #b3b3b3;
-  --spotify-green: #1db954;
-  --spotify-green-bright: #1ed760;
+  --accent-orange: #ff6a00;
+  --accent-orange-bright: #ff8533;
   --accent-yellow: #f5c400;
   --accent-red: #e1261c;
   --accent-cyan: #38bdf8;
@@ -179,7 +179,7 @@ body {
 }
 
 .library-item.is-active .library-item-title {
-  color: var(--spotify-green);
+  color: var(--accent-orange);
 }
 
 .library-thumb {
@@ -238,7 +238,7 @@ body {
   justify-content: center;
   gap: 24px;
   padding: 28px 28px 32px;
-  background: linear-gradient(180deg, rgba(29, 185, 84, 0.14) 0%, rgba(18, 18, 18, 0) 240px);
+  background: linear-gradient(180deg, rgba(255, 106, 0, 0.16) 0%, rgba(18, 18, 18, 0) 240px);
 }
 
 .mobile-brand {
@@ -329,7 +329,7 @@ body {
   height: 44px;
   border-radius: 50%;
   border: 0;
-  background: var(--spotify-green);
+  background: var(--accent-orange);
   color: #000000;
   font-size: 1rem;
   font-weight: 800;
@@ -347,7 +347,7 @@ body {
 .engine-card:hover .card-play-fab {
   opacity: 1;
   transform: translateY(0) scale(1.04);
-  background: var(--spotify-green-bright);
+  background: var(--accent-orange-bright);
 }
 
 .engine-card-head {
@@ -414,15 +414,15 @@ body {
   flex-direction: column;
   gap: 12px;
   padding: 16px 18px;
-  background: linear-gradient(180deg, rgba(245, 196, 0, 0.14) 0%, rgba(18, 18, 18, 0) 190px);
+  background: linear-gradient(180deg, rgba(255, 106, 0, 0.16) 0%, rgba(18, 18, 18, 0) 190px);
 }
 
 body[data-engine='ferrari-12cilindri'] .cockpit-view {
-  background: linear-gradient(180deg, rgba(220, 20, 60, 0.22) 0%, rgba(18, 18, 18, 0) 190px);
+  background: linear-gradient(180deg, rgba(255, 80, 16, 0.2) 0%, rgba(18, 18, 18, 0) 190px);
 }
 
 body[data-engine='lambo-temerario'] .cockpit-view {
-  background: linear-gradient(180deg, rgba(163, 230, 53, 0.16) 0%, rgba(18, 18, 18, 0) 190px);
+  background: linear-gradient(180deg, rgba(255, 122, 0, 0.18) 0%, rgba(18, 18, 18, 0) 190px);
 }
 
 .cockpit-hero {
@@ -548,7 +548,7 @@ body[data-engine='lambo-temerario'] .cockpit-view {
 }
 
 .pipe-select:focus {
-  outline: 1px solid var(--spotify-green);
+  outline: 1px solid var(--accent-orange);
 }
 
 /* Main Cockpit Grid */
@@ -671,14 +671,14 @@ body[data-engine='lambo-temerario'] .cockpit-view {
 
 .paddle-btn.is-pressed,
 .paddle-btn:active {
-  background: var(--spotify-green);
+  background: var(--accent-orange);
   color: #000000;
   transform: scale(0.98);
 }
 
 .paddle-symbol {
   font-weight: 800;
-  color: var(--spotify-green);
+  color: var(--accent-orange);
 }
 
 .paddle-btn.is-pressed .paddle-symbol {
@@ -711,8 +711,8 @@ body[data-engine='lambo-temerario'] .cockpit-view {
 }
 
 .pedal-btn.is-pressed {
-  border-color: var(--spotify-green);
-  background: rgba(29, 185, 84, 0.14);
+  border-color: var(--accent-orange);
+  background: rgba(255, 106, 0, 0.16);
 }
 
 .pedal-bar-track {
@@ -735,7 +735,7 @@ body[data-engine='lambo-temerario'] .cockpit-view {
 }
 
 .pedal-bar-fill.throttle {
-  background: var(--spotify-green);
+  background: var(--accent-orange);
 }
 
 /* Engine Cutaway Panel */
@@ -926,7 +926,7 @@ body[data-engine='lambo-temerario'] .cockpit-view {
 }
 
 .play-circle-btn.is-running {
-  background: var(--spotify-green);
+  background: var(--accent-orange);
 }
 
 .rpm-scrubber {
@@ -957,7 +957,7 @@ body[data-engine='lambo-temerario'] .cockpit-view {
 .scrubber-fill {
   height: 100%;
   width: 0%;
-  background: var(--spotify-green);
+  background: var(--accent-orange);
   border-radius: 3px;
   transition: width 55ms linear, background-color 150ms var(--ease-out);
 }
@@ -994,7 +994,7 @@ body[data-engine='lambo-temerario'] .cockpit-view {
 
 .volume-control input[type='range'] {
   width: 82px;
-  accent-color: var(--spotify-green);
+  accent-color: var(--accent-orange);
   cursor: pointer;
 }
 
