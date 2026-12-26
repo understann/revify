@@ -1,0 +1,1117 @@
+:root {
+  --bg-shell: #000000;
+  --bg-panel: #121212;
+  --bg-card: #181818;
+  --bg-card-hover: #242424;
+  --bg-elevated: #282828;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #ffffff;
+  --text-muted: #b3b3b3;
+  --spotify-green: #1db954;
+  --spotify-green-bright: #1ed760;
+  --accent-yellow: #f5c400;
+  --accent-red: #e1261c;
+  --accent-cyan: #38bdf8;
+
+  --font-display: 'Barlow', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Strict 3-size body scale */
+  --text-heading: 1.0625rem;
+  --text-body: 0.9375rem;
+  --text-sm: 0.8125rem;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-shell);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+/* ============================================================
+   Spotify 3-Region Shell (Sidebar + Main Stage + Player Bar)
+   ============================================================ */
+.spotify-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-shell);
+  padding: 8px 8px 0;
+  gap: 8px;
+}
+
+.workspace-row {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+}
+
+/* Left Library Sidebar */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sidebar-card {
+  background: var(--bg-panel);
+  border-radius: 10px;
+  padding: 14px 12px;
+}
+
+.nav-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.revify-logo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 6px;
+}
+
+.revify-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.revify-wordmark {
+  font-family: var(--font-display);
+  font-size: 1.375rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.nav-item:hover,
+.nav-item.is-active {
+  color: var(--text-primary);
+  background: var(--bg-card);
+}
+
+.library-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.library-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.library-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.library-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  padding: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.library-item:hover {
+  background: var(--bg-card-hover);
+}
+
+.library-item.is-active {
+  background: var(--bg-elevated);
+}
+
+.library-item.is-active .library-item-title {
+  color: var(--spotify-green);
+}
+
+.library-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 800;
+  color: #000000;
+  flex-shrink: 0;
+}
+
+.library-item-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.library-item-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.library-item-sub {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Main Rounded Stage */
+.main-stage {
+  background: var(--bg-panel);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ============================================================
+   Garage / Engine Library View (Spotify Album Grid)
+   ============================================================ */
+.garage-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 24px;
+  padding: 28px 28px 32px;
+  background: linear-gradient(180deg, rgba(29, 185, 84, 0.14) 0%, rgba(18, 18, 18, 0) 240px);
+}
+
+.mobile-brand {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.garage-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 65ch;
+}
+
+.garage-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 3.8vw, 3rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
+}
+
+.garage-subtitle {
+  margin: 0;
+  font-size: var(--text-body);
+  color: var(--text-muted);
+}
+
+.garage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.engine-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--bg-card);
+  border-radius: 10px;
+  padding: 16px;
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+
+.engine-card:hover {
+  background: var(--bg-card-hover);
+  transform: translateY(-2px);
+}
+
+.engine-artwork {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+.artwork-code {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.72);
+}
+
+.artwork-layout {
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #000000;
+  line-height: 1;
+}
+
+.card-play-fab {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--spotify-green);
+  color: #000000;
+  font-size: 1rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  opacity: 0.92;
+  transform: translateY(3px);
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out),
+    background-color 150ms var(--ease-out);
+}
+
+.engine-card:hover .card-play-fab {
+  opacity: 1;
+  transform: translateY(0) scale(1.04);
+  background: var(--spotify-green-bright);
+}
+
+.engine-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.engine-card-make {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.engine-card-model {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.engine-card-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.engine-specs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: auto;
+}
+
+.spec-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.spec-label {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.spec-val {
+  font-family: var(--font-display);
+  font-size: var(--text-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* ============================================================
+   Cockpit View (Spotify Album-Tinted Header + Live Stage)
+   ============================================================ */
+.cockpit-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  background: linear-gradient(180deg, rgba(245, 196, 0, 0.14) 0%, rgba(18, 18, 18, 0) 190px);
+}
+
+body[data-engine='ferrari-12cilindri'] .cockpit-view {
+  background: linear-gradient(180deg, rgba(220, 20, 60, 0.22) 0%, rgba(18, 18, 18, 0) 190px);
+}
+
+body[data-engine='lambo-temerario'] .cockpit-view {
+  background: linear-gradient(180deg, rgba(163, 230, 53, 0.16) 0%, rgba(18, 18, 18, 0) 190px);
+}
+
+.cockpit-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cockpit-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.back-btn {
+  appearance: none;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out);
+}
+
+.back-btn:hover {
+  background: rgba(0, 0, 0, 0.85);
+}
+
+.cockpit-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.brand-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.brand-sub {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.cockpit-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.control-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.control-label {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.segmented {
+  display: inline-flex;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.seg-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.seg-btn.is-active {
+  background: var(--text-primary);
+  color: #000000;
+}
+
+.pipe-select {
+  appearance: none;
+  background-color: rgba(0, 0, 0, 0.55);
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: 5px 28px 5px 12px;
+  cursor: pointer;
+  max-width: 220px;
+}
+
+.pipe-select:focus {
+  outline: 1px solid var(--spotify-green);
+}
+
+/* Main Cockpit Grid */
+.cockpit-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(320px, 405px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.panel {
+  min-width: 0;
+  max-width: 100%;
+  background: var(--bg-card);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.panel-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-heading);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.panel-meta {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.tach-stage {
+  width: 100%;
+  aspect-ratio: 1 / 0.9;
+  max-height: 270px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#tach-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.telem-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.telem-label {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.telem-value {
+  font-family: var(--font-display);
+  font-size: var(--text-heading);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.driver-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.paddle-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+}
+
+.paddle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid transparent;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-body);
+  font-weight: 700;
+  padding: 8px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.paddle-btn:hover {
+  background: #333333;
+}
+
+.paddle-btn.is-pressed,
+.paddle-btn:active {
+  background: var(--spotify-green);
+  color: #000000;
+  transform: scale(0.98);
+}
+
+.paddle-symbol {
+  font-weight: 800;
+  color: var(--spotify-green);
+}
+
+.paddle-btn.is-pressed .paddle-symbol {
+  color: #000000;
+}
+
+.pedal-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 8px;
+}
+
+.pedal-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid transparent;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: 9px 10px 7px;
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.pedal-btn.is-pressed {
+  border-color: var(--spotify-green);
+  background: rgba(29, 185, 84, 0.14);
+}
+
+.pedal-bar-track {
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.pedal-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent-cyan);
+  transition: width 60ms linear;
+}
+
+.pedal-bar-fill.brake {
+  background: var(--accent-red);
+}
+
+.pedal-bar-fill.throttle {
+  background: var(--spotify-green);
+}
+
+/* Engine Cutaway Panel */
+.phase-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.swatch.intake { background: #38bdf8; }
+.swatch.comp { background: #f5c400; }
+.swatch.power { background: #ff8c1a; }
+.swatch.exhaust { background: #e1261c; }
+
+.cutaway-stage {
+  flex: 1;
+  min-height: 280px;
+  background: #0e0e0e;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+#engine-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.spectrum-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #0e0e0e;
+  border-radius: 8px;
+  padding: 9px 12px 7px;
+}
+
+.spectrum-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.spectrum-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.spectrum-note {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+#spectrum-canvas {
+  width: 100%;
+  height: 84px;
+  display: block;
+}
+
+/* ============================================================
+   Bottom Persistent Spotify "Now Revving" Player Bar
+   ============================================================ */
+.player-bar {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(280px, 1.4fr) minmax(200px, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px 12px;
+  background: var(--bg-shell);
+}
+
+.player-now {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.player-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #f5c400, #e1261c);
+  color: #000000;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.player-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.player-title {
+  font-size: var(--text-body);
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-sub {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.player-transport {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.transport-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.transport-icon-btn:hover {
+  color: var(--text-primary);
+  transform: scale(1.08);
+}
+
+.play-circle-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--text-primary);
+  color: #000000;
+  font-size: 0.95rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 140ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.play-circle-btn:hover {
+  transform: scale(1.06);
+}
+
+.play-circle-btn.is-running {
+  background: var(--spotify-green);
+}
+
+.rpm-scrubber {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scrubber-time {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  min-width: 36px;
+  text-align: center;
+}
+
+.scrubber-track {
+  flex: 1;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.scrubber-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--spotify-green);
+  border-radius: 3px;
+  transition: width 55ms linear, background-color 150ms var(--ease-out);
+}
+
+.scrubber-fill.is-redline {
+  background: var(--accent-red);
+}
+
+.player-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+}
+
+.player-keys {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+
+.player-keys .is-dim {
+  opacity: 0.4;
+}
+
+.volume-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.volume-control input[type='range'] {
+  width: 82px;
+  accent-color: var(--spotify-green);
+  cursor: pointer;
+}
+
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+/* ============================================================
+   Responsive Breakpoints
+   ============================================================ */
+@media (max-width: 1120px) {
+  .workspace-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .mobile-brand {
+    display: flex;
+  }
+
+  .player-keys {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .garage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cockpit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .player-bar {
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+
+  .player-right {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .spotify-shell {
+    padding: 6px 6px 0;
+  }
+
+  .garage-view {
+    padding: 16px 14px 20px;
+  }
+
+  .cockpit-view {
+    padding: 12px;
+  }
+
+  .panel {
+    padding: 12px;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .telemetry-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .pipe-select {
+    max-width: 185px;
+  }
+
+  .paddle-btn {
+    padding: 8px 6px;
+    gap: 5px;
+    font-size: var(--text-sm);
+  }
+
+  .pedal-row {
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  }
+
+  .phase-legend {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .player-bar {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 10px 10px;
+  }
+
+  .player-now {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

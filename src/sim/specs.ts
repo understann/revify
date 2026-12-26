@@ -1,0 +1,548 @@
+export type EngineId = 'porsche-gt3' | 'ferrari-12cilindri' | 'lambo-temerario';
+export type EngineLayout = 'boxer6' | 'v12' | 'v8-hotv';
+export type TransmissionMode = 'dct' | 'manual';
+export type ExhaustPipeId =
+  | 'oem-stainless'
+  | 'hpipe-touring'
+  | 'akrapovic-ti'
+  | 'kline-inconel'
+  | 'novitec-straight';
+export type AcousticSpace = 'dyno' | 'track';
+
+export interface CylinderSpec {
+  id: number;          // 1..6, 1..8, or 1..12
+  bank: 'left' | 'right';
+  bankIndex: number;
+  firingAngle: number; // Ignition TDC in 0..720 deg crank cycle
+}
+
+export interface GearboxSpec {
+  label: string;
+  shortLabel: string;
+  gears: readonly number[];
+  finalDrive: number;
+  upshiftCutMs: number;
+  downshiftBlipMs: number;
+}
+
+export interface ExhaustPipeSpec {
+  id: ExhaustPipeId;
+  name: string;
+  shortName: string;
+  material: string;
+  character: string;
+  wgFeedback: number;
+  wgDamp: number;
+  xPipeCross: number;
+  mufflerCut: number;
+  exhaustBright: number;
+  wallResHz: number;     // Thin-wall metallic pipe ringing frequency
+  wallResQ: number;
+  wallResGain: number;
+  popGain: number;       // Overrun crackle / backfire intensity multiplier
+  eqLowOffsetDb: number;
+  eqMidOffsetDb: number;
+  eqHighOffsetDb: number;
+}
+
+export const EXHAUST_PIPES: Record<ExhaustPipeId, ExhaustPipeSpec> = {
+  'oem-stainless': {
+    id: 'oem-stainless',
+    name: 'OEM Valved Stainless (T304)',
+    shortName: 'OEM VALVED T304 STAINLESS (1.4mm)',
+    material: 'T304 Stainless Steel · 1.4mm',
+    character: 'Warm, refined, zero drone',
+    wgFeedback: 0.36,
+    wgDamp: 0.66,
+    xPipeCross: 0.28,
+    mufflerCut: 0.28,
+    exhaustBright: 0.68,
+    wallResHz: 1150,
+    wallResQ: 1.6,
+    wallResGain: 0.08,
+    popGain: 0.55,
+    eqLowOffsetDb: -0.5,
+    eqMidOffsetDb: -0.8,
+    eqHighOffsetDb: -3.8,
+  },
+  'hpipe-touring': {
+    id: 'hpipe-touring',
+    name: 'H-Pipe Touring Stainless',
+    shortName: 'H-PIPE EQUALIZER · STAINLESS (1.2mm)',
+    material: 'T304 Stainless · H-Pipe Balance',
+    character: 'Deep, throaty, bass-heavy growl',
+    wgFeedback: 0.48,
+    wgDamp: 0.50,
+    xPipeCross: 0.16, // Low X-blending preserves deep low-order rumble
+    mufflerCut: 0.52,
+    exhaustBright: 0.86,
+    wallResHz: 920,
+    wallResQ: 2.0,
+    wallResGain: 0.14,
+    popGain: 0.92,
+    eqLowOffsetDb: 2.6,
+    eqMidOffsetDb: 1.2,
+    eqHighOffsetDb: -1.8,
+  },
+  'akrapovic-ti': {
+    id: 'akrapovic-ti',
+    name: 'Akrapovič Slip-On Titanium',
+    shortName: 'AKRAPOVIČ GRADE-5 TITANIUM (1.0mm)',
+    material: 'Grade 5 Titanium · 1.0mm',
+    character: 'Crisp, dry, exotic metallic rasp',
+    wgFeedback: 0.54,
+    wgDamp: 0.38,
+    xPipeCross: 0.46,
+    mufflerCut: 0.66,
+    exhaustBright: 1.12,
+    wallResHz: 2250, // Classic dry titanium metallic ring
+    wallResQ: 3.4,
+    wallResGain: 0.24,
+    popGain: 1.05,
+    eqLowOffsetDb: 0.4,
+    eqMidOffsetDb: 1.4,
+    eqHighOffsetDb: 1.6,
+  },
+  'kline-inconel': {
+    id: 'kline-inconel',
+    name: 'Kline Inconel 625 X-Pipe',
+    shortName: 'KLINE INCONEL 625 X-PIPE (0.65mm)',
+    material: 'Inconel 625 Superalloy · 0.65mm',
+    character: 'Ultra-thin-wall F1 soprano wail',
+    wgFeedback: 0.60,
+    wgDamp: 0.27,
+    xPipeCross: 0.56, // Maximum X-pipe harmonic blending
+    mufflerCut: 0.80,
+    exhaustBright: 1.32,
+    wallResHz: 3150, // Razor-thin Inconel 625 F1 shimmer
+    wallResQ: 4.2,
+    wallResGain: 0.34,
+    popGain: 1.18,
+    eqLowOffsetDb: -0.4,
+    eqMidOffsetDb: 2.0,
+    eqHighOffsetDb: 3.6,
+  },
+  'novitec-straight': {
+    id: 'novitec-straight',
+    name: 'Novitec Race Straight-Pipe',
+    shortName: 'NOVITEC RACE STRAIGHT-PIPE · UNMUFFLED',
+    material: 'Unmuffled Race Straight-Through',
+    character: 'Raw, thunderous, aggressive pops',
+    wgFeedback: 0.64,
+    wgDamp: 0.20,
+    xPipeCross: 0.50,
+    mufflerCut: 0.92,
+    exhaustBright: 1.44,
+    wallResHz: 2680,
+    wallResQ: 2.8,
+    wallResGain: 0.28,
+    popGain: 1.55,
+    eqLowOffsetDb: 1.8,
+    eqMidOffsetDb: 2.2,
+    eqHighOffsetDb: 3.2,
+  },
+};
+
+export const EXHAUST_PIPE_LIST: readonly ExhaustPipeSpec[] = Object.values(EXHAUST_PIPES);
+
+export interface AudioVoicingSpec {
+  runnerDelays48k: readonly number[];
+  bankLeftLen48k: number;
+  bankRightLen48k: number;
+  tailpipeLen48k: number;
+  pulseBaseWidth: number;
+  pulseHarmonicBoost: number;
+  intakeSweepBaseHz: number;
+  intakeSweepTopHz: number;
+  intakeStage2StartRpm: number;
+  intakeGain: number;
+  exhaustMidFormantBaseHz: number;
+  exhaustHighFormantBaseHz: number;
+  starterCompressionsPerRev: number;
+  eqLowGainDb: number;
+  eqMidFreqHz: number;
+  eqMidGainDb: number;
+  eqHighFreqHz: number;
+  eqHighGainDb: number;
+}
+
+export interface EngineProfile {
+  id: EngineId;
+  make: string;
+  model: string;
+  brandTitle: string;
+  brandSub: string;
+  garageSummary: string;
+  displacementLabel: string;
+  aspirationLabel: string;
+  peakOutputLabel: string;
+  peakTorqueLabel: string;
+  tachBadge: string;
+  cutawayTitle: string;
+  layout: EngineLayout;
+  accentColor: string;
+  redlineColor: string;
+  powerUnit: 'PS' | 'cv';
+  intakeLabel: string;
+  isTwinTurbo: boolean;
+  maxBoostBar: number;
+  cylinders: readonly CylinderSpec[];
+  firingOrderLabel: string;
+  harmonicOrders: readonly [number, number, number];
+  spectrumMaxHz: number;
+  idleRpm: number;
+  redlineRpm: number;
+  warnRpm: number;
+  shiftLightStartRpm: number;
+  shiftLightFlashRpm: number;
+  limiterCutRpm: number;
+  limiterResumeRpm: number;
+  maxDisplayRpm: number;
+  vehicleMassKg: number;
+  dragAreaCdA: number;
+  rollingCoeff: number;
+  wheelRadiusM: number;
+  flywheelInertia: number;
+  drivetrainEfficiency: number;
+  torqueCurve: readonly [number, number][];
+  transmissions: Record<TransmissionMode, GearboxSpec>;
+  audio: AudioVoicingSpec;
+}
+
+export const ENGINES: Record<EngineId, EngineProfile> = {
+  'porsche-gt3': {
+    id: 'porsche-gt3',
+    make: 'Porsche',
+    model: '911 GT3 (992)',
+    brandTitle: 'Flat-6 GT3',
+    brandSub: 'Porsche 992 GT3 · 4.0L Naturally Aspirated · 9,000 RPM',
+    garageSummary: 'Motorsport-derived horizontally opposed six with individual throttle bodies and a razor-sharp 9,000 RPM wail.',
+    displacementLabel: '4.0L Boxer-6',
+    aspirationLabel: 'Naturally Aspirated · ITB',
+    peakOutputLabel: '510 PS @ 8,400 RPM',
+    peakTorqueLabel: '450 Nm @ 6,250 RPM',
+    tachBadge: 'GT3',
+    cutawayTitle: 'Boxer-6 Cutaway · Firing Order 1-6-2-4-3-5',
+    layout: 'boxer6',
+    accentColor: '#F5C400',
+    redlineColor: '#E1261C',
+    powerUnit: 'PS',
+    intakeLabel: 'Intake Flap',
+    isTwinTurbo: false,
+    maxBoostBar: 0,
+    firingOrderLabel: '1-6-2-4-3-5',
+    harmonicOrders: [3, 6, 9],
+    spectrumMaxHz: 2400,
+    idleRpm: 880,
+    redlineRpm: 9000,
+    warnRpm: 8400,
+    shiftLightStartRpm: 6400,
+    shiftLightFlashRpm: 8720,
+    limiterCutRpm: 9020,
+    limiterResumeRpm: 8860,
+    maxDisplayRpm: 10000,
+    vehicleMassKg: 1435,
+    dragAreaCdA: 0.72,
+    rollingCoeff: 0.014,
+    wheelRadiusM: 0.354,
+    flywheelInertia: 0.145,
+    drivetrainEfficiency: 0.91,
+    cylinders: [
+      { id: 1, bank: 'left',  bankIndex: 0, firingAngle: 0 },
+      { id: 2, bank: 'left',  bankIndex: 1, firingAngle: 240 },
+      { id: 3, bank: 'left',  bankIndex: 2, firingAngle: 480 },
+      { id: 4, bank: 'right', bankIndex: 0, firingAngle: 360 },
+      { id: 5, bank: 'right', bankIndex: 1, firingAngle: 600 },
+      { id: 6, bank: 'right', bankIndex: 2, firingAngle: 120 },
+    ],
+    torqueCurve: [
+      [800,  220],
+      [1500, 275],
+      [2500, 330],
+      [3500, 372],
+      [4500, 405],
+      [5200, 428],
+      [6250, 450],
+      [7000, 446],
+      [7800, 438],
+      [8400, 426],
+      [8800, 412],
+      [9000, 398],
+      [9300, 340],
+    ],
+    transmissions: {
+      dct: {
+        label: '7-Speed PDK',
+        shortLabel: 'PDK Sport',
+        gears: [3.75, 2.38, 1.72, 1.34, 1.11, 0.96, 0.84],
+        finalDrive: 4.54,
+        upshiftCutMs: 52,
+        downshiftBlipMs: 125,
+      },
+      manual: {
+        label: '6-Speed Manual',
+        shortLabel: '6MT Manual',
+        gears: [3.75, 2.38, 1.72, 1.34, 1.08, 0.88],
+        finalDrive: 4.30,
+        upshiftCutMs: 140,
+        downshiftBlipMs: 0,
+      },
+    },
+    audio: {
+      runnerDelays48k: [44, 49, 46, 47, 43, 50],
+      bankLeftLen48k: 136,
+      bankRightLen48k: 141,
+      tailpipeLen48k: 88,
+      pulseBaseWidth: 150,
+      pulseHarmonicBoost: 1.0,
+      intakeSweepBaseHz: 560,
+      intakeSweepTopHz: 1340,
+      intakeStage2StartRpm: 4400,
+      intakeGain: 0.56,
+      exhaustMidFormantBaseHz: 540,
+      exhaustHighFormantBaseHz: 1480,
+      starterCompressionsPerRev: 3,
+      eqLowGainDb: 4.5,
+      eqMidFreqHz: 740,
+      eqMidGainDb: 2.8,
+      eqHighFreqHz: 2650,
+      eqHighGainDb: 3.0,
+    },
+  },
+
+  'ferrari-12cilindri': {
+    id: 'ferrari-12cilindri',
+    make: 'Ferrari',
+    model: '12Cilindri (F140HD)',
+    brandTitle: '12Cilindri V12',
+    brandSub: 'Ferrari F140HD · 6.5L 65° Naturally Aspirated V12 · 9,500 RPM',
+    garageSummary: '65-degree V12 symphony with alternating 65°/55° firing intervals, equal-length 6-into-1 headers, and sliding intake trumpets.',
+    displacementLabel: '6.5L 65° V12',
+    aspirationLabel: 'Naturally Aspirated · Sliding Tracts',
+    peakOutputLabel: '830 cv @ 9,250 RPM',
+    peakTorqueLabel: '678 Nm @ 7,250 RPM',
+    tachBadge: '12Cilindri',
+    cutawayTitle: '65° V12 Cutaway · Firing Order 1-7-5-11-3-9-6-12-2-8-4-10',
+    layout: 'v12',
+    accentColor: '#FFD000',
+    redlineColor: '#DC143C',
+    powerUnit: 'cv',
+    intakeLabel: 'Sliding Tracts',
+    isTwinTurbo: false,
+    maxBoostBar: 0,
+    firingOrderLabel: '1-7-5-11-3-9-6-12-2-8-4-10',
+    harmonicOrders: [6, 12, 18],
+    spectrumMaxHz: 3600,
+    idleRpm: 820,
+    redlineRpm: 9500,
+    warnRpm: 8900,
+    shiftLightStartRpm: 6800,
+    shiftLightFlashRpm: 9250,
+    limiterCutRpm: 9520,
+    limiterResumeRpm: 9360,
+    maxDisplayRpm: 10000,
+    vehicleMassKg: 1560,
+    dragAreaCdA: 0.70,
+    rollingCoeff: 0.014,
+    wheelRadiusM: 0.372,
+    flywheelInertia: 0.132,
+    drivetrainEfficiency: 0.92,
+    cylinders: [
+      { id: 1,  bank: 'left',  bankIndex: 0, firingAngle: 0 },
+      { id: 2,  bank: 'left',  bankIndex: 1, firingAngle: 480 },
+      { id: 3,  bank: 'left',  bankIndex: 2, firingAngle: 240 },
+      { id: 4,  bank: 'left',  bankIndex: 3, firingAngle: 600 },
+      { id: 5,  bank: 'left',  bankIndex: 4, firingAngle: 120 },
+      { id: 6,  bank: 'left',  bankIndex: 5, firingAngle: 360 },
+      { id: 7,  bank: 'right', bankIndex: 0, firingAngle: 65 },
+      { id: 8,  bank: 'right', bankIndex: 1, firingAngle: 545 },
+      { id: 9,  bank: 'right', bankIndex: 2, firingAngle: 305 },
+      { id: 10, bank: 'right', bankIndex: 3, firingAngle: 665 },
+      { id: 11, bank: 'right', bankIndex: 4, firingAngle: 185 },
+      { id: 12, bank: 'right', bankIndex: 5, firingAngle: 425 },
+    ],
+    torqueCurve: [
+      [800,  380],
+      [1500, 465],
+      [2500, 542],
+      [4000, 590],
+      [5500, 635],
+      [6500, 664],
+      [7250, 678],
+      [8200, 662],
+      [8800, 646],
+      [9250, 630],
+      [9500, 608],
+      [9800, 520],
+    ],
+    transmissions: {
+      dct: {
+        label: '8-Speed F1 DCT',
+        shortLabel: 'F1 DCT Race',
+        gears: [3.35, 2.29, 1.69, 1.325, 1.06, 0.855, 0.688, 0.587],
+        finalDrive: 4.42,
+        upshiftCutMs: 38,
+        downshiftBlipMs: 105,
+      },
+      manual: {
+        label: '6-Speed Gated',
+        shortLabel: '6MT Gated',
+        gears: [3.42, 2.28, 1.68, 1.31, 1.04, 0.84],
+        finalDrive: 4.18,
+        upshiftCutMs: 135,
+        downshiftBlipMs: 0,
+      },
+    },
+    audio: {
+      runnerDelays48k: [36, 37, 36.5, 37.5, 36, 37, 37, 36.5, 37.5, 36, 37, 36.5],
+      bankLeftLen48k: 96,
+      bankRightLen48k: 99,
+      tailpipeLen48k: 64,
+      pulseBaseWidth: 106,
+      pulseHarmonicBoost: 1.35,
+      intakeSweepBaseHz: 640,
+      intakeSweepTopHz: 2150,
+      intakeStage2StartRpm: 5000,
+      intakeGain: 0.64,
+      exhaustMidFormantBaseHz: 780,
+      exhaustHighFormantBaseHz: 2050,
+      starterCompressionsPerRev: 6,
+      eqLowGainDb: 3.4,
+      eqMidFreqHz: 1120,
+      eqMidGainDb: 3.6,
+      eqHighFreqHz: 3450,
+      eqHighGainDb: 4.4,
+    },
+  },
+
+  'lambo-temerario': {
+    id: 'lambo-temerario',
+    make: 'Lamborghini',
+    model: 'Temerario (L411)',
+    brandTitle: 'Temerario V8',
+    brandSub: 'Lamborghini L411 · 4.0L Hot-V Twin-Turbo Flat-Plane V8 · 10,000 RPM',
+    garageSummary: '10,000 RPM flat-plane Hot-V twin-turbo V8 with 2.5 bar boost, electric torque fill, and BOV flutter on throttle lift.',
+    displacementLabel: '4.0L Hot-V V8',
+    aspirationLabel: 'Twin-Turbo (2.5 bar) · Flat-Plane',
+    peakOutputLabel: '800 PS ICE / 920 CV',
+    peakTorqueLabel: '730 Nm @ 4,000–7,000 RPM',
+    tachBadge: 'TEMERARIO',
+    cutawayTitle: '90° Hot-V Flat-Plane V8 · Firing Order 1-8-3-6-4-5-2-7',
+    layout: 'v8-hotv',
+    accentColor: '#A3E635',
+    redlineColor: '#EF4444',
+    powerUnit: 'PS',
+    intakeLabel: 'Turbo Boost',
+    isTwinTurbo: true,
+    maxBoostBar: 2.5,
+    firingOrderLabel: '1-8-3-6-4-5-2-7',
+    harmonicOrders: [4, 8, 12],
+    spectrumMaxHz: 3000,
+    idleRpm: 860,
+    redlineRpm: 10000,
+    warnRpm: 9350,
+    shiftLightStartRpm: 7200,
+    shiftLightFlashRpm: 9700,
+    limiterCutRpm: 10040,
+    limiterResumeRpm: 9880,
+    maxDisplayRpm: 11000,
+    vehicleMassKg: 1690,
+    dragAreaCdA: 0.74,
+    rollingCoeff: 0.014,
+    wheelRadiusM: 0.362,
+    flywheelInertia: 0.136,
+    drivetrainEfficiency: 0.92,
+    /**
+     * Exact 180° Flat-Plane V8 firing order: 1-8-3-6-4-5-2-7
+     * Strictly alternates Left (1-4) and Right (5-8) every 90° of crank rotation.
+     */
+    cylinders: [
+      { id: 1, bank: 'left',  bankIndex: 0, firingAngle: 0 },
+      { id: 2, bank: 'left',  bankIndex: 1, firingAngle: 540 },
+      { id: 3, bank: 'left',  bankIndex: 2, firingAngle: 180 },
+      { id: 4, bank: 'left',  bankIndex: 3, firingAngle: 360 },
+      { id: 5, bank: 'right', bankIndex: 0, firingAngle: 450 },
+      { id: 6, bank: 'right', bankIndex: 1, firingAngle: 270 },
+      { id: 7, bank: 'right', bankIndex: 2, firingAngle: 630 },
+      { id: 8, bank: 'right', bankIndex: 3, firingAngle: 90 },
+    ],
+    torqueCurve: [
+      [850,  410], // Axial-flux e-motor torque fill
+      [2000, 560],
+      [3200, 690],
+      [4000, 730], // Peak twin-turbo plateau (2.5 bar)
+      [5500, 730],
+      [7000, 730],
+      [8200, 680],
+      [9000, 625], // 800 PS peak plateau begins
+      [9750, 577], // 800 PS held to 9,750 RPM
+      [10000, 555],
+      [10350, 470],
+    ],
+    transmissions: {
+      dct: {
+        label: '8-Speed Graziano DCT',
+        shortLabel: 'Corsa DCT',
+        gears: [3.91, 2.52, 1.76, 1.29, 0.97, 0.79, 0.65, 0.56],
+        finalDrive: 3.78,
+        upshiftCutMs: 42,
+        downshiftBlipMs: 110,
+      },
+      manual: {
+        label: '6-Speed Gated',
+        shortLabel: '6MT Gated',
+        gears: [3.62, 2.38, 1.72, 1.32, 1.02, 0.82],
+        finalDrive: 3.85,
+        upshiftCutMs: 135,
+        downshiftBlipMs: 0,
+      },
+    },
+    audio: {
+      runnerDelays48k: [40, 42, 41, 43, 41, 40, 43, 42],
+      bankLeftLen48k: 116,
+      bankRightLen48k: 119,
+      tailpipeLen48k: 76,
+      pulseBaseWidth: 126,
+      pulseHarmonicBoost: 1.24,
+      intakeSweepBaseHz: 520,
+      intakeSweepTopHz: 1680,
+      intakeStage2StartRpm: 4800,
+      intakeGain: 0.48,
+      exhaustMidFormantBaseHz: 660,
+      exhaustHighFormantBaseHz: 1780,
+      starterCompressionsPerRev: 4,
+      eqLowGainDb: 4.8,
+      eqMidFreqHz: 880,
+      eqMidGainDb: 3.2,
+      eqHighFreqHz: 2950,
+      eqHighGainDb: 3.6,
+    },
+  },
+};
+
+export const ENGINE_LIST: readonly EngineProfile[] = [
+  ENGINES['porsche-gt3'],
+  ENGINES['ferrari-12cilindri'],
+  ENGINES['lambo-temerario'],
+];
+
+export function sampleMaxTorqueNm(profile: EngineProfile, rpm: number): number {
+  const curve = profile.torqueCurve;
+  if (rpm <= curve[0][0]) return curve[0][1];
+  const last = curve[curve.length - 1];
+  if (rpm >= last[0]) return last[1];
+
+  for (let i = 0; i < curve.length - 1; i++) {
+    const [r0, t0] = curve[i];
+    const [r1, t1] = curve[i + 1];
+    if (rpm >= r0 && rpm <= r1) {
+      const alpha = (rpm - r0) / (r1 - r0);
+      return t0 + (t1 - t0) * alpha;
+    }
+  }
+  return 0;
+}
+
+export function rpmToHorsepower(rpm: number, torqueNm: number): number {
+  return (torqueNm * rpm) / 7023.5;
+}
