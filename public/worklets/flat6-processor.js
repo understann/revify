@@ -201,17 +201,12 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.bovEnv = 0;
     this.bovModPhase = 0;
 
-    // 2JZ No-BOV Compressor Surge ("STUTUTUTU") pulse-train state machine
-    this.surgePulsesLeft = 0;
-    this.surgeTotalPulses = 0;
-    this.surgePulseIdx = 0;
-    this.surgeTimerSamples = 0;
-    this.surgeIntensity = 0;
-    this.surgeChopEnv = 0;
-    this.surgeChopTarget = 0;
-    this.surgeChopAttack = 0;
-    this.surgePitch = 1.0;
-    this.surgeChirpPhase = 0;
+    // 2JZ No-BOV Compressor Surge ("STUTUTUTU") continuous AM/FM flutter state
+    this.surgeMasterEnv = 0;
+    this.surgeFadeIn = 0;
+    this.surgeLfoPhase = 0;
+    this.surgeProgress = 0;
+    this.surgeDurationSamples = 1;
 
     // DC blocker
     this.dcX = 0;
@@ -252,12 +247,11 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
           this.bovEnv = Math.min(1.2, 0.55 + msg.intensity * 0.65);
           this.bovModPhase = 0;
         } else if (msg.eventType === 'compressor_surge') {
-          const count = 5 + Math.round(msg.intensity * 3); // 5 to 8 descending STU-TU-TU-TU chops
-          this.surgePulsesLeft = count;
-          this.surgeTotalPulses = count;
-          this.surgePulseIdx = 0;
-          this.surgeTimerSamples = 0; // Trigger first chop immediately
-          this.surgeIntensity = msg.intensity;
+          this.surgeMasterEnv = Math.min(1.25, 0.55 + msg.intensity * 0.7);
+          this.surgeFadeIn = 0;
+          this.surgeLfoPhase = 0;
+          this.surgeProgress = 0;
+          this.surgeDurationSamples = Math.round(sampleRate * (0.58 + msg.intensity * 0.28));
         }
       }
     };
@@ -279,10 +273,10 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.popAttackSamples = 0;
     this.barkEnv = 0;
     this.bovEnv = 0;
-    this.surgePulsesLeft = 0;
-    this.surgeChopEnv = 0;
-    this.surgeChopTarget = 0;
-    this.surgeChopAttack = 0;
+    this.surgeMasterEnv = 0;
+    this.surgeFadeIn = 0;
+    this.surgeLfoPhase = 0;
+    this.surgeProgress = 0;
     this.dcX = 0;
     this.dcY = 0;
     this.intakeLowFilter.reset();
@@ -621,40 +615,39 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
             this.bovEnv *= 0.99985;
           }
 
-          // 2JZ No-BOV Compressor Surge ("STUTUTUTU") descending pulse-train synthesizer
-          if (this.surgePulsesLeft > 0) {
-            if (this.surgeTimerSamples <= 0) {
-              const progress = this.surgePulseIdx / Math.max(1, this.surgeTotalPulses - 1);
-              this.surgeChopTarget =
-                (0.82 + 0.52 * this.surgeIntensity) * Math.pow(1 - progress * 0.70, 1.15);
-              this.surgeChopAttack = Math.round(sr * 0.0038); // Crisp ~3.8ms air-slam attack
-              this.surgePitch = 1.0 - progress * 0.48; // Descending pitch cascade as wheel decelerates
-              // Spacing slows organically from ~74ms (13.5 Hz) -> ~118ms (8.5 Hz)
-              this.surgeTimerSamples = Math.round(sr * (0.074 + progress * 0.044));
-              this.surgePulseIdx++;
-              this.surgePulsesLeft--;
-            } else {
-              this.surgeTimerSamples--;
+          // 2JZ No-BOV Compressor Surge ("STUTUTUTU") — continuous smooth AM/FM pressurized-air flutter
+          if (this.surgeMasterEnv > 0.002) {
+            // Smooth 18ms attack fade-in (zero hard click/snap!)
+            this.surgeFadeIn = Math.min(1, this.surgeFadeIn + 1 / (sr * 0.018));
+            this.surgeProgress = Math.min(1, this.surgeProgress + 1 / this.surgeDurationSamples);
+
+            // Decelerating flutter LFO: 12.5 Hz -> 7.2 Hz as compressor wheel slows
+            const lfoHz = 12.5 - this.surgeProgress * 5.3;
+            this.surgeLfoPhase = (this.surgeLfoPhase + (TWO_PI * lfoHz) / sr) % TWO_PI;
+
+            // Smooth raised-cosine wave (stays 0.22..1.0 so air flows continuously — never dry silence gaps!)
+            const rawCos = 0.5 - 0.5 * Math.cos(this.surgeLfoPhase);
+            const flutterAM = 0.22 + 0.78 * Math.pow(rawCos, 1.35);
+
+            // Descending aluminum charge-pipe pitch + subtle FM coo inside each flutter cycle
+            const baseGlide = 1.0 - this.surgeProgress * 0.48;
+            const fmBend = 1.0 + (rawCos - 0.5) * 0.22;
+            const pipeResHz = 2150 * baseGlide * fmBend;
+            const breathHz = 3050 * baseGlide;
+
+            // Pure filtered pressurized airflow (pink + white, zero 430 Hz plastic knock!)
+            const airCarrier = pink * 0.85 + white * 0.55;
+            const pipeFlutter = this.surgeBodyFilter.process(airCarrier, pipeResHz, 2.65, sr).band;
+            const airBreath = this.surgeAirFilter.process(white, breathHz, 1.15, sr).band;
+
+            const env = this.surgeMasterEnv * this.surgeFadeIn;
+            turboSound += (pipeFlutter * 0.88 * flutterAM + airBreath * 0.34 * (0.45 + 0.55 * flutterAM)) * env * 0.92;
+
+            // Natural continuous pressure bleed decay (~720ms)
+            this.surgeMasterEnv *= 0.99992;
+            if (this.surgeProgress >= 1) {
+              this.surgeMasterEnv *= 0.9994;
             }
-          }
-
-          if (this.surgeChopAttack > 0) {
-            this.surgeChopEnv += (this.surgeChopTarget - this.surgeChopEnv) * 0.055;
-            this.surgeChopAttack--;
-          } else if (this.surgeChopEnv > 0.0015) {
-            this.surgeChopEnv *= 0.99918; // ~26ms snappy chop tail
-          }
-
-          if (this.surgeChopEnv > 0.0015) {
-            // Subtle descending hollow charge-pipe chirp + turbulent stall air
-            this.surgeChirpPhase =
-              (this.surgeChirpPhase + (TWO_PI * (430 * this.surgePitch)) / sr) % TWO_PI;
-            const surgeSrc = pink * 1.15 + white * 0.55 + Math.sin(this.surgeChirpPhase) * 0.22;
-            const hollowBody =
-              this.surgeBodyFilter.process(surgeSrc, 1380 * this.surgePitch, 3.1, sr).band;
-            const bladeEdge =
-              this.surgeAirFilter.process(white, 2950 * this.surgePitch, 1.85, sr).band;
-            turboSound += (hollowBody * 0.78 + bladeEdge * 0.42) * this.surgeChopEnv * 0.95;
           }
         }
 
