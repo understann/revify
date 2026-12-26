@@ -138,6 +138,7 @@ export class MultiEngineAudio {
         cylCount: profile.cylinders.length,
         redlineRpm: profile.redlineRpm,
         isTwinTurbo: profile.isTwinTurbo,
+        turboStyle: profile.turboStyle,
         maxBoostBar: profile.maxBoostBar,
         firingAngles: profile.cylinders.map((c) => c.firingAngle),
         runnerDelays48k: [...a.runnerDelays48k],
@@ -300,7 +301,8 @@ export class MultiEngineAudio {
         ev.type === 'overrun_pop' ||
         ev.type === 'upshift_bark' ||
         ev.type === 'engine_fire' ||
-        ev.type === 'bov_flutter'
+        ev.type === 'bov_flutter' ||
+        ev.type === 'compressor_surge'
       ) {
         this.workletNode.port.postMessage({
           type: 'event',

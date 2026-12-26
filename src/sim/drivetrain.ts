@@ -16,7 +16,14 @@ export interface DriverInput {
 }
 
 export interface ShiftAudioEvent {
-  type: 'upshift_bark' | 'downshift_blip' | 'overrun_pop' | 'bov_flutter' | 'crank_start' | 'engine_fire';
+  type:
+    | 'upshift_bark'
+    | 'downshift_blip'
+    | 'overrun_pop'
+    | 'bov_flutter'
+    | 'compressor_surge'
+    | 'crank_start'
+    | 'engine_fire';
   intensity: number;
 }
 
@@ -152,7 +159,12 @@ export class EngineDrivetrain {
           this.shiftCutTimer = spec.upshiftCutMs / 1000;
           const intensity = Math.min(1, (this.rpm - 2500) / (this.profile.redlineRpm - 2500));
           this.pendingEvents.push({ type: 'upshift_bark', intensity });
-          if (this.profile.isTwinTurbo && this.boostBar > 0.8) {
+          if (this.profile.turboStyle === 'single-surge' && this.boostBar > 0.55) {
+            this.pendingEvents.push({
+              type: 'compressor_surge',
+              intensity: Math.min(1, this.boostBar / this.profile.maxBoostBar),
+            });
+          } else if (this.profile.turboStyle === 'twin-bov' && this.boostBar > 0.8) {
             this.pendingEvents.push({
               type: 'bov_flutter',
               intensity: Math.min(1, this.boostBar / this.profile.maxBoostBar) * 0.65,
@@ -323,29 +335,36 @@ export class EngineDrivetrain {
 
       const isSparkCut = this.sparkCut || this.shiftCutTimer > 0;
 
-      // Twin-Turbo Boost Spool & Blow-Off Valve Flutter model (for Hot-V V8)
-      if (p.isTwinTurbo) {
-        const rpmSpoolFactor = Math.min(1, Math.max(0, (this.rpm - 1800) / 3600));
-        const inGearLoadBonus = this.gear > 0 ? 1.0 : 0.58;
+      // Turbo Boost Spool & BOV / No-BOV STUTUTU Compressor Surge model
+      if (p.turboStyle !== 'none') {
+        const isBigSingle = p.turboStyle === 'single-surge';
+        const spoolStartRpm = isBigSingle ? 2500 : 1800;
+        const spoolSpanRpm = isBigSingle ? 2900 : 3600;
+        const rpmSpoolFactor = Math.min(1, Math.max(0, (this.rpm - spoolStartRpm) / spoolSpanRpm));
+        // Big single 2JZ builds lively boost even on sharp Neutral revs so users can hear STUTUTU anytime!
+        const inGearLoadBonus = this.gear > 0 ? 1.0 : isBigSingle ? 0.78 : 0.58;
         const targetBoost = isSparkCut
           ? this.boostBar * 0.65
-          : p.maxBoostBar * rpmSpoolFactor * Math.pow(effectiveThrottle, 1.1) * inGearLoadBonus;
+          : p.maxBoostBar *
+            Math.pow(rpmSpoolFactor, isBigSingle ? 1.25 : 1.0) *
+            Math.pow(effectiveThrottle, 1.05) *
+            inGearLoadBonus;
 
-        const spoolRate = targetBoost > this.boostBar ? 5.2 : 9.5;
+        const spoolRate = targetBoost > this.boostBar ? (isBigSingle ? 4.4 : 5.2) : 9.2;
         this.boostBar += (targetBoost - this.boostBar) * Math.min(1, dt * spoolRate);
 
-        // Trigger BOV / compressor surge flutter on throttle lift under boost
+        const liftThresholdBoost = isBigSingle ? 0.32 : 0.55;
         if (
-          this.recentPeakThrottle > 0.42 &&
+          this.recentPeakThrottle > 0.38 &&
           input.throttle < 0.08 &&
-          this.boostBar > 0.55 &&
+          this.boostBar > liftThresholdBoost &&
           this.bovCooldown <= 0
         ) {
           events.push({
-            type: 'bov_flutter',
-            intensity: Math.min(1, this.boostBar / p.maxBoostBar),
+            type: isBigSingle ? 'compressor_surge' : 'bov_flutter',
+            intensity: Math.min(1, Math.max(0.35, this.boostBar / p.maxBoostBar)),
           });
-          this.bovCooldown = 0.45;
+          this.bovCooldown = isBigSingle ? 0.52 : 0.45;
           this.recentPeakThrottle = 0;
         }
       } else {

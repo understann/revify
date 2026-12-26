@@ -1,5 +1,10 @@
-export type EngineId = 'porsche-gt3' | 'ferrari-12cilindri' | 'lambo-temerario';
-export type EngineLayout = 'boxer6' | 'v12' | 'v8-hotv';
+export type EngineId =
+  | 'porsche-gt3'
+  | 'ferrari-12cilindri'
+  | 'lambo-temerario'
+  | 'supra-2jz';
+export type EngineLayout = 'boxer6' | 'v12' | 'v8-hotv' | 'inline6-turbo';
+export type TurboStyle = 'none' | 'twin-bov' | 'single-surge';
 export type TransmissionMode = 'dct' | 'manual';
 export type ExhaustPipeId =
   | 'oem-stainless'
@@ -185,6 +190,7 @@ export interface EngineProfile {
   powerUnit: 'PS' | 'cv';
   intakeLabel: string;
   isTwinTurbo: boolean;
+  turboStyle: TurboStyle;
   maxBoostBar: number;
   cylinders: readonly CylinderSpec[];
   firingOrderLabel: string;
@@ -229,6 +235,7 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     powerUnit: 'PS',
     intakeLabel: 'Intake Flap',
     isTwinTurbo: false,
+    turboStyle: 'none',
     maxBoostBar: 0,
     firingOrderLabel: '1-6-2-4-3-5',
     harmonicOrders: [3, 6, 9],
@@ -329,6 +336,7 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     powerUnit: 'cv',
     intakeLabel: 'Sliding Tracts',
     isTwinTurbo: false,
+    turboStyle: 'none',
     maxBoostBar: 0,
     firingOrderLabel: '1-7-5-11-3-9-6-12-2-8-4-10',
     harmonicOrders: [6, 12, 18],
@@ -434,6 +442,7 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     powerUnit: 'PS',
     intakeLabel: 'Turbo Boost',
     isTwinTurbo: true,
+    turboStyle: 'twin-bov',
     maxBoostBar: 2.5,
     firingOrderLabel: '1-8-3-6-4-5-2-7',
     harmonicOrders: [4, 8, 12],
@@ -518,12 +527,115 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
       eqHighGainDb: 3.6,
     },
   },
+
+  'supra-2jz': {
+    id: 'supra-2jz',
+    make: 'Toyota',
+    model: 'Supra MK4 (2JZ-GTE)',
+    brandTitle: 'Supra 2JZ-GTE',
+    brandSub: 'Toyota 2JZ-GTE · 3.0L Big Single Turbo Inline-6 · 8,500 RPM',
+    garageSummary: 'Built big-single-turbo iron-block Inline-6 with 2.4 bar boost, Getrag V160 gearing, and raw No-BOV STUTUTU compressor surge.',
+    displacementLabel: '3.0L Inline-6 Turbo',
+    aspirationLabel: 'Big Single Turbo (2.4 bar) · No BOV',
+    peakOutputLabel: '850 PS @ 7,800 RPM',
+    peakTorqueLabel: '820 Nm @ 5,800 RPM',
+    tachBadge: '2JZ-GTE',
+    cutawayTitle: 'Inline-6 Big Single Turbo · Firing Order 1-5-3-6-2-4',
+    layout: 'inline6-turbo',
+    accentColor: '#FF6A00',
+    redlineColor: '#E1261C',
+    powerUnit: 'PS',
+    intakeLabel: 'Single Turbo',
+    isTwinTurbo: true,
+    turboStyle: 'single-surge',
+    maxBoostBar: 2.4,
+    firingOrderLabel: '1-5-3-6-2-4',
+    harmonicOrders: [3, 6, 9],
+    spectrumMaxHz: 2400,
+    idleRpm: 850,
+    redlineRpm: 8500,
+    warnRpm: 7900,
+    shiftLightStartRpm: 5800,
+    shiftLightFlashRpm: 8200,
+    limiterCutRpm: 8540,
+    limiterResumeRpm: 8360,
+    maxDisplayRpm: 9000,
+    vehicleMassKg: 1510,
+    dragAreaCdA: 0.68,
+    rollingCoeff: 0.014,
+    wheelRadiusM: 0.332,
+    flywheelInertia: 0.148,
+    drivetrainEfficiency: 0.90,
+    /**
+     * Exact Toyota 2JZ-GTE Inline-6 firing order: 1-5-3-6-2-4 (every 120° of crank rotation)
+     */
+    cylinders: [
+      { id: 1, bank: 'left', bankIndex: 0, firingAngle: 0 },
+      { id: 2, bank: 'left', bankIndex: 1, firingAngle: 480 },
+      { id: 3, bank: 'left', bankIndex: 2, firingAngle: 240 },
+      { id: 4, bank: 'left', bankIndex: 3, firingAngle: 600 },
+      { id: 5, bank: 'left', bankIndex: 4, firingAngle: 120 },
+      { id: 6, bank: 'left', bankIndex: 5, firingAngle: 360 },
+    ],
+    torqueCurve: [
+      [850,  210],
+      [1800, 265],
+      [2800, 345],
+      [3600, 490], // Big single turbo spool threshold hits hard!
+      [4500, 710],
+      [5800, 820], // Peak torque: 820 Nm @ 5,800 RPM (2.4 bar)
+      [6800, 795],
+      [7800, 765], // Peak power: ~850 PS @ 7,800 RPM
+      [8500, 710],
+      [8850, 610],
+    ],
+    transmissions: {
+      dct: {
+        label: '6-Speed Sequential',
+        shortLabel: 'V160 Seq',
+        gears: [3.827, 2.360, 1.685, 1.312, 1.000, 0.793],
+        finalDrive: 3.266,
+        upshiftCutMs: 65,
+        downshiftBlipMs: 125,
+      },
+      manual: {
+        label: 'Getrag V160 6MT',
+        shortLabel: 'Getrag V160',
+        gears: [3.827, 2.360, 1.685, 1.312, 1.000, 0.793],
+        finalDrive: 3.266,
+        upshiftCutMs: 145,
+        downshiftBlipMs: 0,
+      },
+    },
+    audio: {
+      // 6-into-1 tubular manifold feeding a single big turbine -> deep silky 2JZ inline-6 roar
+      runnerDelays48k: [48, 50, 49, 51, 48, 50],
+      bankLeftLen48k: 158,
+      bankRightLen48k: 162,
+      tailpipeLen48k: 102,
+      pulseBaseWidth: 162,
+      pulseHarmonicBoost: 0.92,
+      intakeSweepBaseHz: 460,
+      intakeSweepTopHz: 1180,
+      intakeStage2StartRpm: 3800,
+      intakeGain: 0.74,
+      exhaustMidFormantBaseHz: 440,
+      exhaustHighFormantBaseHz: 1260,
+      starterCompressionsPerRev: 3,
+      eqLowGainDb: 5.6,
+      eqMidFreqHz: 620,
+      eqMidGainDb: 3.0,
+      eqHighFreqHz: 2250,
+      eqHighGainDb: 2.4,
+    },
+  },
 };
 
 export const ENGINE_LIST: readonly EngineProfile[] = [
   ENGINES['porsche-gt3'],
   ENGINES['ferrari-12cilindri'],
   ENGINES['lambo-temerario'],
+  ENGINES['supra-2jz'],
 ];
 
 export function sampleMaxTorqueNm(profile: EngineProfile, rpm: number): number {

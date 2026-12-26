@@ -96,6 +96,7 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.halfCyl = 3;
     this.redlineRpm = 9000;
     this.isTwinTurbo = false;
+    this.turboStyle = 'none';
     this.maxBoostBar = 0;
 
     this.firingAngles = new Float32Array(MAX_CYLINDERS);
@@ -153,6 +154,9 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.wallResFilter = new StateVariableFilter();
     this.turboNoiseFilter = new StateVariableFilter();
     this.bovFilter = new StateVariableFilter();
+    this.surgeBodyFilter = new StateVariableFilter();
+    this.surgeAirFilter = new StateVariableFilter();
+    this.wastegateFilter = new StateVariableFilter();
     this.popFilter = new StateVariableFilter();
 
     this.applyConfig({
@@ -187,7 +191,7 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.prevSmoothThrottle = 0;
     this.throttleSnapEnv = 0;
 
-    // Transients (smooth attack-decay overrun burble + shift bark + BOV)
+    // Transients (smooth attack-decay overrun burble + shift bark + BOV + 2JZ STUTUTUTU surge)
     this.popEnv = 0;
     this.popTarget = 0;
     this.popAttackSamples = 0;
@@ -196,6 +200,18 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.barkEnv = 0;
     this.bovEnv = 0;
     this.bovModPhase = 0;
+
+    // 2JZ No-BOV Compressor Surge ("STUTUTUTU") pulse-train state machine
+    this.surgePulsesLeft = 0;
+    this.surgeTotalPulses = 0;
+    this.surgePulseIdx = 0;
+    this.surgeTimerSamples = 0;
+    this.surgeIntensity = 0;
+    this.surgeChopEnv = 0;
+    this.surgeChopTarget = 0;
+    this.surgeChopAttack = 0;
+    this.surgePitch = 1.0;
+    this.surgeChirpPhase = 0;
 
     // DC blocker
     this.dcX = 0;
@@ -235,6 +251,13 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
         } else if (msg.eventType === 'bov_flutter') {
           this.bovEnv = Math.min(1.2, 0.55 + msg.intensity * 0.65);
           this.bovModPhase = 0;
+        } else if (msg.eventType === 'compressor_surge') {
+          const count = 5 + Math.round(msg.intensity * 3); // 5 to 8 descending STU-TU-TU-TU chops
+          this.surgePulsesLeft = count;
+          this.surgeTotalPulses = count;
+          this.surgePulseIdx = 0;
+          this.surgeTimerSamples = 0; // Trigger first chop immediately
+          this.surgeIntensity = msg.intensity;
         }
       }
     };
@@ -256,6 +279,10 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.popAttackSamples = 0;
     this.barkEnv = 0;
     this.bovEnv = 0;
+    this.surgePulsesLeft = 0;
+    this.surgeChopEnv = 0;
+    this.surgeChopTarget = 0;
+    this.surgeChopAttack = 0;
     this.dcX = 0;
     this.dcY = 0;
     this.intakeLowFilter.reset();
@@ -267,6 +294,9 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.wallResFilter.reset();
     this.turboNoiseFilter.reset();
     this.bovFilter.reset();
+    this.surgeBodyFilter.reset();
+    this.surgeAirFilter.reset();
+    this.wastegateFilter.reset();
     this.popFilter.reset();
     this.throttleSnapEnv = 0;
     this.prevSmoothThrottle = 0;
@@ -278,6 +308,7 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.halfCyl = Math.floor(this.cylCount / 2);
     this.redlineRpm = cfg.redlineRpm;
     this.isTwinTurbo = Boolean(cfg.isTwinTurbo);
+    this.turboStyle = cfg.turboStyle ?? (this.isTwinTurbo ? 'twin-bov' : 'none');
     this.maxBoostBar = cfg.maxBoostBar ?? 0;
 
     for (let c = 0; c < this.cylCount; c++) {
@@ -556,28 +587,74 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
             airSuction * 0.52;
         }
 
-        // Hot-V Twin-Turbo Aerodynamic Spool + BOV Flutter (Lamborghini Temerario)
+        // Turbo Spool, BOV Flutter (Temerario) & 2JZ No-BOV STUTUTUTU Compressor Surge
         let turboSound = 0;
-        if (this.isTwinTurbo && this.lifecycle === 'running') {
+        if (this.turboStyle !== 'none' && this.lifecycle === 'running') {
           const boostNorm = this.maxBoostBar > 0 ? Math.min(1, Math.max(0, this.boost / this.maxBoostBar)) : 0;
+          const isBigSingle = this.turboStyle === 'single-surge';
+
           if (boostNorm > 0.04) {
-            const turboFreq = 1850 + boostNorm * 4100 + rpmNorm * 550;
+            const turboFreq = (isBigSingle ? 1550 : 1850) + boostNorm * 4100 + rpmNorm * 550;
             this.turboPhase = (this.turboPhase + (TWO_PI * Math.min(6800, turboFreq)) / sr) % TWO_PI;
-            // Subtle aerodynamic whistle dominated by pressurized air rush (not a pure drill sine!)
-            const spoolSine = Math.sin(this.turboPhase) * boostNorm * boostNorm * 0.022;
+            const spoolSine =
+              Math.sin(this.turboPhase) * boostNorm * boostNorm * (isBigSingle ? 0.042 : 0.022);
             const airRush =
-              this.turboNoiseFilter.process(white, 2100 + boostNorm * 2200, 1.35, sr).band *
+              this.turboNoiseFilter.process(white, (isBigSingle ? 1850 : 2100) + boostNorm * 2200, 1.35, sr).band *
               boostNorm *
-              0.24;
+              (isBigSingle ? 0.30 : 0.24);
             turboSound += spoolSine + airRush;
+
+            // External wastegate screamer pipe opens above ~1.85 bar at full throttle on 2JZ
+            if (isBigSingle && boostNorm > 0.76 && this.throttle > 0.72) {
+              const wgAmt = ((boostNorm - 0.76) / 0.24) * this.throttle;
+              const wgRoar = this.wastegateFilter.process(pink * 0.7 + white * 0.5, 920 + rpmNorm * 480, 1.15, sr).band;
+              turboSound += wgRoar * wgAmt * 0.42;
+            }
           }
 
+          // Temerario BOV flutter
           if (this.bovEnv > 0.002) {
             this.bovModPhase = (this.bovModPhase + (TWO_PI * 18.5) / sr) % TWO_PI;
             const flutterGate = 0.45 + 0.55 * Math.sin(this.bovModPhase);
             const bovAir = this.bovFilter.process(white, 2350, 2.2, sr).band;
             turboSound += bovAir * this.bovEnv * flutterGate * 0.46;
             this.bovEnv *= 0.99985;
+          }
+
+          // 2JZ No-BOV Compressor Surge ("STUTUTUTU") descending pulse-train synthesizer
+          if (this.surgePulsesLeft > 0) {
+            if (this.surgeTimerSamples <= 0) {
+              const progress = this.surgePulseIdx / Math.max(1, this.surgeTotalPulses - 1);
+              this.surgeChopTarget =
+                (0.82 + 0.52 * this.surgeIntensity) * Math.pow(1 - progress * 0.70, 1.15);
+              this.surgeChopAttack = Math.round(sr * 0.0038); // Crisp ~3.8ms air-slam attack
+              this.surgePitch = 1.0 - progress * 0.48; // Descending pitch cascade as wheel decelerates
+              // Spacing slows organically from ~74ms (13.5 Hz) -> ~118ms (8.5 Hz)
+              this.surgeTimerSamples = Math.round(sr * (0.074 + progress * 0.044));
+              this.surgePulseIdx++;
+              this.surgePulsesLeft--;
+            } else {
+              this.surgeTimerSamples--;
+            }
+          }
+
+          if (this.surgeChopAttack > 0) {
+            this.surgeChopEnv += (this.surgeChopTarget - this.surgeChopEnv) * 0.055;
+            this.surgeChopAttack--;
+          } else if (this.surgeChopEnv > 0.0015) {
+            this.surgeChopEnv *= 0.99918; // ~26ms snappy chop tail
+          }
+
+          if (this.surgeChopEnv > 0.0015) {
+            // Subtle descending hollow charge-pipe chirp + turbulent stall air
+            this.surgeChirpPhase =
+              (this.surgeChirpPhase + (TWO_PI * (430 * this.surgePitch)) / sr) % TWO_PI;
+            const surgeSrc = pink * 1.15 + white * 0.55 + Math.sin(this.surgeChirpPhase) * 0.22;
+            const hollowBody =
+              this.surgeBodyFilter.process(surgeSrc, 1380 * this.surgePitch, 3.1, sr).band;
+            const bladeEdge =
+              this.surgeAirFilter.process(white, 2950 * this.surgePitch, 1.85, sr).band;
+            turboSound += (hollowBody * 0.78 + bladeEdge * 0.42) * this.surgeChopEnv * 0.95;
           }
         }
 

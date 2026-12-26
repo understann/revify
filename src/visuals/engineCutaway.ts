@@ -28,6 +28,7 @@ export class MultiEngineVisualizer {
 
   private visualCrankDeg = 0;
   private turboSpinRad = 0;
+  private surgeFlash = 0;
   private prevCylLocalDeg = new Float32Array(12);
   private exhaustParticles: ExhaustPulseParticle[] = [];
   private collectorGlow = 0;
@@ -153,8 +154,11 @@ export class MultiEngineVisualizer {
           isPop: true,
         });
         this.collectorGlow = Math.min(1, this.collectorGlow + 0.65);
+      } else if (ev.type === 'compressor_surge') {
+        this.surgeFlash = 1.0;
       }
     }
+    this.surgeFlash = Math.max(0, this.surgeFlash - dt * 1.9);
 
     ctx.clearRect(0, 0, w, h);
 
@@ -177,6 +181,13 @@ export class MultiEngineVisualizer {
 
     const isV12 = p.layout === 'v12';
     const isV8 = p.layout === 'v8-hotv';
+    const isI6 = p.layout === 'inline6-turbo';
+
+    if (isI6) {
+      this.renderInline6Turbo(ctx, w, h, snap, dt, pipeId, boostNorm);
+      return;
+    }
+
     const rows = isV12 ? 6 : isV8 ? 4 : 3;
     const cx = w * 0.5;
     const blockTop = h * 0.08;
@@ -491,6 +502,255 @@ export class MultiEngineVisualizer {
         : `rgba(245, 130, 32, ${((1 - t) * pt.intensity * 0.9).toFixed(2)})`;
       ctx.fill();
     }
+  }
+
+  private renderInline6Turbo(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    snap: DrivetrainSnapshot,
+    dt: number,
+    pipeId: ExhaustPipeId,
+    boostNorm: number
+  ): void {
+    const p = snap.profile;
+    const pipe = EXHAUST_PIPES[pipeId];
+    const compact = w < 420;
+
+    const crankX = w * 0.42;
+    const blockTop = h * 0.09;
+    const blockBottom = h * 0.84;
+    const blockH = blockBottom - blockTop;
+    const rowSpacing = blockH / 6;
+
+    const crankR = Math.min(w * 0.032, 16);
+    const rodLen = Math.min(w * 0.135, 68);
+    const boreH = Math.min(rowSpacing * 0.72, 28);
+    const pistonW = Math.min(w * 0.038, 20);
+    const cylOuterDist = crankR + rodLen + pistonW * 0.85;
+    const cylInnerDist = crankR * 1.45;
+    const headX = crankX - cylOuterDist;
+
+    // Inline-6 cast-iron block crankcase
+    const caseW = crankR * 2.9;
+    ctx.fillStyle = '#191614';
+    ctx.strokeStyle = 'rgba(255, 106, 0, 0.30)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(crankX - caseW * 0.5, blockTop - 8, caseW, blockH + 16, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Crankshaft spine
+    ctx.strokeStyle = '#525968';
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.moveTo(crankX, blockTop - 3);
+    ctx.lineTo(crankX, blockBottom + 3);
+    ctx.stroke();
+
+    // Header labels
+    ctx.font = `600 ${compact ? 10 : 11}px "Inter", sans-serif`;
+    ctx.fillStyle = '#8D939E';
+    ctx.textAlign = 'left';
+    ctx.fillText(compact ? 'INLINE-6 (1–6)' : '2JZ-GTE INLINE-6 · CYL 1–6', 12, blockTop - 11);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = this.surgeFlash > 0.1 ? '#FF6A00' : '#8D939E';
+    ctx.fillText(
+      this.surgeFlash > 0.1 ? 'STUTUTU · COMPRESSOR SURGE' : 'BIG SINGLE TURBO · NO BOV',
+      w - 12,
+      blockTop - 11
+    );
+
+    const turboX = Math.min(w - 58, crankX + Math.max(88, w * 0.25));
+    const turboY = blockTop + blockH * 0.44;
+    const turboR = Math.min(32, w * 0.068);
+
+    // 6-into-1 tubular exhaust manifold runners sweeping into the Big Single Turbo
+    const heatGlow = snap.exhaustHeat * Math.min(1, pipe.exhaustBright * 0.65);
+    const manifoldStroke = `rgba(${Math.round(145 + heatGlow * 110)}, ${Math.round(125 - heatGlow * 20)}, ${Math.round(110 - heatGlow * 80)}, 0.72)`;
+    ctx.strokeStyle = manifoldStroke;
+    ctx.lineWidth = 3.2;
+    for (let r = 0; r < 6; r++) {
+      const rowY = blockTop + rowSpacing * (r + 0.5);
+      ctx.beginPath();
+      ctx.moveTo(crankX + caseW * 0.5, rowY);
+      ctx.quadraticCurveTo(crankX + (turboX - crankX) * 0.55, rowY, turboX - turboR * 0.85, turboY);
+      ctx.stroke();
+    }
+
+    // Thick 4-inch single downpipe exiting bottom of turbo
+    ctx.strokeStyle = manifoldStroke;
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(turboX, turboY + turboR);
+    ctx.lineTo(turboX, h * 0.94);
+    ctx.stroke();
+
+    // Big Single Snail Turbocharger housing + spinning billet wheel
+    this.drawTurboImpeller(
+      ctx,
+      turboX,
+      turboY,
+      turboR,
+      this.turboSpinRad * (this.surgeFlash > 0.15 ? -0.5 : 1),
+      Math.max(boostNorm, this.surgeFlash),
+      '#FF6A00'
+    );
+
+    // Boost / Surge ring pulse around turbo on STUTUTU
+    if (this.surgeFlash > 0.05) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(turboX, turboY, turboR + 6 + (1 - this.surgeFlash) * 14, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 106, 0, ${(this.surgeFlash * 0.85).toFixed(2)})`;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw all 6 inline cylinders (Cyl 1..6) on the left of crankshaft
+    const isRunning = snap.lifecycle === 'running';
+    const isCranking = snap.lifecycle === 'cranking';
+
+    for (let i = 0; i < p.cylinders.length; i++) {
+      const cyl = p.cylinders[i];
+      const rowY = blockTop + rowSpacing * (cyl.bankIndex + 0.5);
+
+      let localDeg = this.visualCrankDeg - cyl.firingAngle;
+      if (localDeg < 0) localDeg += 720;
+
+      if ((isRunning || isCranking) && this.prevCylLocalDeg[i] < 140 && localDeg >= 140) {
+        if (!snap.sparkCut && this.exhaustParticles.length < 40) {
+          this.exhaustParticles.push({
+            bank: 'left',
+            progress: 0,
+            intensity: 0.4 + Math.max(0, snap.load) * 0.6,
+            isPop: false,
+          });
+        }
+      }
+      this.prevCylLocalDeg[i] = localDeg;
+
+      const thetaRad = (localDeg * Math.PI) / 180;
+      const rOverL = crankR / rodLen;
+      const sinT = Math.sin(thetaRad);
+      const cosT = Math.cos(thetaRad);
+
+      const pinX = crankX - crankR * cosT;
+      const pinY = rowY + crankR * sinT * 0.34;
+      const pistonDist =
+        crankR * cosT + rodLen * Math.sqrt(Math.max(0.01, 1 - rOverL * rOverL * sinT * sinT));
+      const pistonX = crankX - pistonDist;
+
+      const sleeveInnerX = crankX - cylInnerDist;
+      const sleeveLeft = Math.min(headX, sleeveInnerX);
+      const sleeveW = Math.abs(headX - sleeveInnerX);
+
+      let chamberColor = 'rgba(255,255,255,0.03)';
+      let sparkFlash = 0;
+
+      if (isRunning || isCranking) {
+        if (localDeg < 180) {
+          const burnFade = Math.max(0, 1 - localDeg / 165);
+          const powerIntensity = snap.sparkCut ? 0.12 : (0.35 + snap.effectiveThrottle * 0.65) * burnFade;
+          chamberColor = `rgba(255, ${Math.round(110 + burnFade * 125)}, 28, ${(0.18 + powerIntensity * 0.72).toFixed(2)})`;
+          if (localDeg < 26 && !snap.sparkCut) sparkFlash = 1 - localDeg / 26;
+        } else if (localDeg < 360) {
+          const exFade = Math.sin(((localDeg - 180) / 180) * Math.PI);
+          chamberColor = `rgba(225, 38, 28, ${(0.1 + exFade * 0.36).toFixed(2)})`;
+        } else if (localDeg < 540) {
+          const inFade = Math.sin(((localDeg - 360) / 180) * Math.PI);
+          chamberColor = `rgba(56, 189, 248, ${(0.1 + inFade * (0.24 + snap.effectiveThrottle * 0.3)).toFixed(2)})`;
+        } else {
+          const compProgress = (localDeg - 540) / 180;
+          chamberColor = `rgba(245, 196, 0, ${(0.08 + compProgress * 0.34).toFixed(2)})`;
+        }
+      }
+
+      ctx.fillStyle = '#0D0F14';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(sleeveLeft, rowY - boreH * 0.5, sleeveW, boreH, 3);
+      ctx.fill();
+
+      const pistonCrownX = pistonX - pistonW * 0.5;
+      const chamberLeft = Math.min(headX, pistonCrownX);
+      const chamberW = Math.max(2, Math.abs(headX - pistonCrownX));
+      ctx.fillStyle = chamberColor;
+      ctx.fillRect(chamberLeft, rowY - boreH * 0.44, chamberW, boreH * 0.88);
+      ctx.stroke();
+
+      const sparkX = headX + 3;
+      ctx.beginPath();
+      ctx.arc(sparkX, rowY, 2, 0, Math.PI * 2);
+      ctx.fillStyle = sparkFlash > 0.1 ? '#FFFFFF' : '#525866';
+      ctx.fill();
+
+      if (sparkFlash > 0.08) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sparkX + 3, rowY, 8.5 * sparkFlash, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 245, 190, ${(sparkFlash * 0.85).toFixed(2)})`;
+        ctx.shadowColor = '#FF6A00';
+        ctx.shadowBlur = 12;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.strokeStyle = '#B2BAC6';
+      ctx.lineWidth = 3.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pinX, pinY);
+      ctx.lineTo(pistonX, rowY);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pinX, pinY, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = '#FF6A00';
+      ctx.fill();
+
+      ctx.fillStyle = '#D2D7DF';
+      ctx.strokeStyle = '#1E222B';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.roundRect(pistonX - pistonW * 0.5, rowY - boreH * 0.42, pistonW, boreH * 0.84, 2.5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 11px "Barlow", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = sparkFlash > 0.15 ? '#FF6A00' : '#8D939E';
+      ctx.fillText(String(cyl.id), headX - 15, rowY);
+    }
+
+    // Animated exhaust pulses traveling down the 4-inch downpipe
+    const pulseSpeed = 1.8 + (snap.rpm / p.redlineRpm) * 4.2;
+    for (let idx = this.exhaustParticles.length - 1; idx >= 0; idx--) {
+      const pt = this.exhaustParticles[idx];
+      pt.progress += dt * pulseSpeed;
+      if (pt.progress >= 1) {
+        this.exhaustParticles.splice(idx, 1);
+        continue;
+      }
+      const py = turboY + turboR + (h * 0.94 - (turboY + turboR)) * pt.progress;
+      ctx.beginPath();
+      ctx.arc(turboX, py, pt.isPop ? 5.2 : 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = pt.isPop
+        ? `rgba(255, 220, 90, ${(1 - pt.progress).toFixed(2)})`
+        : `rgba(255, 106, 0, ${((1 - pt.progress) * pt.intensity * 0.9).toFixed(2)})`;
+      ctx.fill();
+    }
+
+    // Active pipe label at bottom left
+    ctx.font = '600 10.5px "Inter", sans-serif';
+    ctx.fillStyle = '#8D939E';
+    ctx.textAlign = 'left';
+    ctx.fillText(`6-INTO-1 BIG TURBO · ${pipe.shortName}`, 12, h - 8);
   }
 
   public renderSpectrum(
