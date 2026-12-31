@@ -874,6 +874,282 @@ body[data-engine='lambo-temerario'] .cockpit-view {
 }
 
 /* ============================================================
+   Dyno Mode Sheet
+   ============================================================ */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+.dyno-charts:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.mode-toggle {
+  flex-shrink: 0;
+}
+
+.seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dyno-panel {
+  grid-column: 1 / -1;
+}
+
+/* In Dyno mode the shift paddles and brake/clutch are locked out: hide them */
+.cockpit-view.is-dyno .paddle-row,
+.cockpit-view.is-dyno #pedal-brake,
+.cockpit-view.is-dyno #pedal-clutch {
+  display: none;
+}
+
+.dyno-header {
+  align-items: flex-start;
+}
+
+.dyno-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dyno-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dyno-pull-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 148px;
+  justify-content: center;
+  border: 0;
+  background: var(--accent-orange);
+  color: #000000;
+  font-family: var(--font-display);
+  font-size: var(--text-body);
+  font-weight: 800;
+  padding: 8px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.dyno-pull-btn:hover:not(:disabled) {
+  background: var(--accent-orange-bright);
+}
+
+.dyno-pull-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.dyno-pull-btn:disabled {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.dyno-pull-btn.is-running {
+  background: #ffffff;
+}
+
+.dyno-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.dyno-secondary-btn:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+
+.dyno-secondary-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dyno-ignition-btn .ignition-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.dyno-ignition-btn.is-running {
+  border-color: rgba(225, 38, 28, 0.7);
+}
+
+.dyno-ignition-btn.is-running .ignition-dot {
+  background: var(--accent-orange);
+  box-shadow: 0 0 8px var(--accent-orange);
+}
+
+.dyno-progress {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.dyno-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent-orange);
+}
+
+.dyno-readouts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dyno-readout-sub {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dyno-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dyno-legend {
+  display: flex;
+  gap: 16px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.dyno-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 2px solid #f5701a;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.dyno-swatch.previous {
+  border-top: 2px dashed #2fa4e7;
+}
+
+.dyno-inspect {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #0e0e0e;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.dyno-inspect-hint {
+  color: var(--text-muted);
+}
+
+.dyno-inspect-rpm {
+  font-weight: 700;
+}
+
+.dyno-inspect-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dyno-inspect-row i {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px solid #f5701a;
+}
+
+.dyno-inspect-row.previous i {
+  border-top: 2px dashed #2fa4e7;
+}
+
+.dyno-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 12px;
+  border-radius: 8px;
+}
+
+.dyno-chart-stage {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #0e0e0e;
+  border-radius: 8px;
+  padding: 9px 10px 6px;
+}
+
+.dyno-chart-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.dyno-chart-stage canvas {
+  width: 100%;
+  height: 250px;
+  display: block;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+@media (max-width: 600px) {
+  .dyno-readouts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .dyno-chart-stage canvas {
+    height: 210px;
+  }
+
+  .dyno-actions {
+    width: 100%;
+  }
+
+  .dyno-pull-btn {
+    flex: 1;
+  }
+}
+
+/* ============================================================
    Bottom Persistent Spotify "Now Revving" Player Bar
    ============================================================ */
 .player-bar {

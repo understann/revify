@@ -91,6 +91,10 @@
                   <h1 class="brand-title" id="brand-title">Flat-6 GT3</h1>
                   <span class="brand-sub" id="brand-sub">Porsche 992 GT3 · 4.0L Naturally Aspirated · 9,000 RPM</span>
                 </div>
+                <div class="segmented mode-toggle" id="mode-toggle" role="group" aria-label="Cockpit mode">
+                  <button type="button" class="seg-btn is-active" data-value="drive" aria-pressed="true">Drive</button>
+                  <button type="button" class="seg-btn" data-value="dyno" aria-pressed="false">Dyno</button>
+                </div>
               </div>
 
               <div class="cockpit-toolbar">
@@ -110,7 +114,7 @@
                 <div class="control-group" role="group" aria-label="Acoustic environment">
                   <span class="control-label">Space</span>
                   <div class="segmented" id="space-toggle">
-                    <button type="button" class="seg-btn is-active" data-value="dyno">Garage Dyno</button>
+                    <button type="button" class="seg-btn is-active" data-value="dyno">Garage Bay</button>
                     <button type="button" class="seg-btn" data-value="track">Pit Wall</button>
                   </div>
                 </div>
@@ -123,6 +127,89 @@
             </header>
 
             <main class="cockpit-grid">
+              <section class="panel dyno-panel is-hidden" id="dyno-panel" aria-labelledby="dyno-title">
+                <div class="panel-header dyno-header">
+                  <div class="dyno-title-group">
+                    <h2 class="panel-title" id="dyno-title">Dyno Sheet</h2>
+                    <span class="panel-meta" id="dyno-status">Start the engine, then run a pull</span>
+                  </div>
+                  <div class="dyno-actions">
+                    <button type="button" id="dyno-clear-btn" class="dyno-secondary-btn" disabled>Clear Runs</button>
+                    <button type="button" id="dyno-ignition-btn" class="dyno-secondary-btn dyno-ignition-btn" title="Start / Stop Engine (R)">
+                      <span class="ignition-dot" aria-hidden="true"></span>
+                      <span id="dyno-ignition-label">Start Engine</span>
+                      <kbd class="keycap">R</kbd>
+                    </button>
+                    <button type="button" id="dyno-pull-btn" class="dyno-pull-btn" title="Start or abort a full-throttle sweep (D)" disabled>
+                      <span id="dyno-pull-label">Start Pull</span>
+                      <kbd class="keycap keycap-dark">D</kbd>
+                    </button>
+                  </div>
+                </div>
+                <div class="dyno-progress" aria-hidden="true"><div class="dyno-progress-fill" id="dyno-progress-fill"></div></div>
+                <p class="visually-hidden" id="dyno-announcer" aria-live="polite"></p>
+
+                <div class="dyno-readouts">
+                  <div class="telem-item">
+                    <span class="telem-label" id="dyno-peak-power-label">Peak Power · crank</span>
+                    <span class="telem-value" id="dyno-peak-power">—</span>
+                    <span class="dyno-readout-sub" id="dyno-peak-power-rpm">No runs yet</span>
+                  </div>
+                  <div class="telem-item">
+                    <span class="telem-label" id="dyno-peak-torque-label">Peak Torque · crank</span>
+                    <span class="telem-value" id="dyno-peak-torque">—</span>
+                    <span class="dyno-readout-sub" id="dyno-peak-torque-rpm">No runs yet</span>
+                  </div>
+                  <div class="telem-item">
+                    <span class="telem-label">Live</span>
+                    <span class="telem-value" id="dyno-live">—</span>
+                    <span class="dyno-readout-sub" id="dyno-live-sub">&nbsp;</span>
+                  </div>
+                  <div class="telem-item">
+                    <span class="telem-label">Roller Gear</span>
+                    <span class="telem-value" id="dyno-gear">—</span>
+                    <span class="dyno-readout-sub" id="dyno-gear-sub">&nbsp;</span>
+                  </div>
+                </div>
+
+                <div class="dyno-toolbar">
+                  <div class="dyno-legend" aria-label="Chart legend">
+                    <span class="legend-item" id="dyno-legend-current"><i class="dyno-swatch current"></i>This run</span>
+                    <span class="legend-item is-hidden" id="dyno-legend-previous"><i class="dyno-swatch previous"></i>Previous run</span>
+                  </div>
+                  <div class="control-group" role="group" aria-label="Output basis">
+                    <span class="control-label">Output</span>
+                    <div class="segmented" id="dyno-basis-toggle">
+                      <button type="button" class="seg-btn is-active" data-value="crank" aria-pressed="true">Crank</button>
+                      <button type="button" class="seg-btn" data-value="wheel" aria-pressed="false">Wheel</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="dyno-inspect" id="dyno-inspect" aria-live="off">
+                  <span class="dyno-inspect-hint">Hover or tap a chart to read values · focus the charts and use ← → to step</span>
+                </div>
+
+                <div
+                  class="dyno-charts"
+                  id="dyno-charts"
+                  tabindex="0"
+                  role="group"
+                  data-keys-local
+                  aria-label="Torque and power versus engine speed. Use left and right arrow keys to inspect values, Shift for larger steps, Escape to clear."
+                  aria-describedby="dyno-inspect"
+                >
+                  <div class="dyno-chart-stage">
+                    <span class="dyno-chart-title" id="dyno-torque-title">Torque (Nm) · simulated crank</span>
+                    <canvas id="dyno-torque-canvas" aria-hidden="true"></canvas>
+                  </div>
+                  <div class="dyno-chart-stage">
+                    <span class="dyno-chart-title" id="dyno-power-title">Power (PS) · simulated crank</span>
+                    <canvas id="dyno-power-canvas" aria-hidden="true"></canvas>
+                  </div>
+                </div>
+              </section>
+
               <section class="panel instrument-panel" aria-label="Tachometer and pedals">
                 <div class="panel-header">
                   <h2 class="panel-title">Instrument Cluster</h2>
