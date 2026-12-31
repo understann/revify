@@ -5,6 +5,7 @@ export interface ControlCallbacks {
   onShiftDown: () => void;
   onNeutral: () => void;
   onToggleIgnition: () => void;
+  onDynoPull?: () => void;
   onFirstInteraction: () => void;
 }
 
@@ -55,8 +56,17 @@ export class CockpitControls {
       ) {
         return;
       }
+      // Elements that own their keys (e.g. the dyno chart RPM inspector)
+      if (e.target instanceof Element && e.target.closest('[data-keys-local]')) return;
 
       const code = e.code;
+      // Leave browser/OS shortcuts alone (Cmd+R, Ctrl+D, Alt+…); Right Ctrl on its own is downshift
+      if (e.metaKey || e.altKey || (e.ctrlKey && code !== 'ControlRight')) return;
+      // Enter / Space on a focused button must activate that button, not ignition / clutch
+      const onInteractive =
+        e.target instanceof Element && e.target.closest('button, a[href], [role="button"], summary');
+      if (onInteractive && (code === 'Enter' || code === 'Space' || code === 'NumpadEnter')) return;
+
       const relevant =
         code === 'KeyW' ||
         code === 'ArrowUp' ||
@@ -71,6 +81,7 @@ export class CockpitControls {
         code === 'KeyN' ||
         code === 'Space' ||
         code === 'KeyR' ||
+        code === 'KeyD' ||
         code === 'Enter';
 
       if (relevant) {
@@ -92,6 +103,8 @@ export class CockpitControls {
         this.callbacks.onNeutral();
       } else if (code === 'KeyR' || code === 'Enter') {
         this.callbacks.onToggleIgnition();
+      } else if (code === 'KeyD') {
+        this.callbacks.onDynoPull?.();
       }
     });
 

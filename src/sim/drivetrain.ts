@@ -9,6 +9,42 @@ import {
 
 export type EngineLifecycle = 'off' | 'cranking' | 'running';
 
+/**
+ * Chassis dyno run phases:
+ *  off    – normal driving
+ *  ready  – strapped to rollers in neutral, free-revving allowed
+ *  settle – dyno gear engaged, eddy brake holds the start RPM
+ *  pull   – WOT sweep at a controlled ramp rate up to the limiter
+ *  coast  – throttle lifted, rollers brake the engine back down
+ */
+export type DynoPhase = 'off' | 'ready' | 'settle' | 'pull' | 'coast';
+
+export type DynoOutcome = 'complete' | 'aborted';
+
+export interface DynoMeasurement {
+  rpm: number;
+  torqueNm: number; // crank torque at exactly this RPM
+}
+
+export interface DynoState {
+  enabled: boolean;
+  phase: DynoPhase;
+  /** Gear the next pull will use (constant while a run is active). */
+  plannedGear: number;
+  /** Gear actually engaged right now (0 = neutral). */
+  engagedGear: number;
+  startRpm: number;
+  endRpm: number;
+  /** Fixed-RPM-grid samples produced this step (refresh-rate independent). */
+  samples: DynoMeasurement[];
+  /** One-shot: set on the step a pull ends. */
+  outcome: DynoOutcome | null;
+  /** Why the last pull ended, kept until the next pull starts. */
+  lastOutcome: DynoOutcome | null;
+}
+
+export const DYNO_SAMPLE_STEP_RPM = 25;
+
 export interface DriverInput {
   throttle: number; // 0..1
   brake: number;    // 0..1
@@ -47,6 +83,7 @@ export interface DrivetrainSnapshot {
   intakeStageLabel: string;
   crankAngleDeg: number; // 0..720 continuous
   exhaustHeat: number;   // 0..1
+  dyno: DynoState;
   events: ShiftAudioEvent[];
 }
 
@@ -78,6 +115,138 @@ export class EngineDrivetrain {
 
   private pendingEvents: ShiftAudioEvent[] = [];
 
+  private dynoEnabled = false;
+  private dynoPhase: DynoPhase = 'off';
+  private dynoTimer = 0;
+  private dynoStartRpm = 0;
+  private dynoRampRpmPerSec = 0;
+  private dynoNextSampleRpm = 0;
+  private dynoPendingSamples: DynoMeasurement[] = [];
+  private dynoPendingOutcome: DynoOutcome | null = null;
+  private dynoLastOutcome: DynoOutcome | null = null;
+
+  private endDynoMeasurement(outcome: DynoOutcome): void {
+    if (this.dynoPhase !== 'settle' && this.dynoPhase !== 'pull') return;
+    this.dynoPendingOutcome = outcome;
+    this.dynoLastOutcome = outcome;
+  }
+
+  /** Gear whose ratio sits closest to 1:1 — the standard dyno pull gear. */
+  public getDynoGear(): number {
+    const gears = this.profile.transmissions[this.transmission].gears;
+    let best = 0;
+    for (let i = 1; i < gears.length; i++) {
+      if (Math.abs(gears[i] - 1) < Math.abs(gears[best] - 1)) best = i;
+    }
+    return best + 1;
+  }
+
+  public getDynoStartRpm(): number {
+    const p = this.profile;
+    return Math.round(Math.max(2000, p.idleRpm + 900) / 100) * 100;
+  }
+
+  public setDynoMode(enabled: boolean): void {
+    if (this.dynoEnabled === enabled) return;
+    if (!enabled) this.endDynoMeasurement('aborted');
+    this.dynoEnabled = enabled;
+    this.dynoPhase = enabled ? 'ready' : 'off';
+    this.dynoTimer = 0;
+    this.gear = 0;
+    this.speedMs = 0;
+    this.shiftCutTimer = 0;
+    this.autoBlipTimer = 0;
+    this.launchBite = 0;
+  }
+
+  public isDynoRunActive(): boolean {
+    return this.dynoPhase === 'settle' || this.dynoPhase === 'pull' || this.dynoPhase === 'coast';
+  }
+
+  /** Begin a WOT sweep. Returns false if the engine isn't running or a pull is in progress. */
+  public startDynoPull(): boolean {
+    if (!this.dynoEnabled || this.lifecycle !== 'running' || this.dynoPhase !== 'ready') return false;
+    const p = this.profile;
+    this.dynoStartRpm = this.getDynoStartRpm();
+    // ~7 s sweep regardless of engine, like a load-controlled eddy-current dyno ramp
+    this.dynoRampRpmPerSec = (p.limiterCutRpm - this.dynoStartRpm) / 7;
+    this.gear = this.getDynoGear();
+    this.launchBite = 1;
+    this.dynoPhase = 'settle';
+    this.dynoTimer = 1.1;
+    this.dynoNextSampleRpm = this.dynoStartRpm;
+    this.dynoPendingSamples = [];
+    this.dynoLastOutcome = null;
+    return true;
+  }
+
+  public abortDynoPull(): void {
+    if (!this.dynoEnabled) return;
+    if (this.dynoPhase === 'settle' || this.dynoPhase === 'pull') {
+      this.endDynoMeasurement('aborted');
+      this.dynoPhase = 'coast';
+    }
+  }
+
+  private takeDynoState(): DynoState {
+    const state: DynoState = {
+      enabled: this.dynoEnabled,
+      phase: this.dynoPhase,
+      plannedGear: this.getDynoGear(),
+      engagedGear: this.dynoEnabled ? this.gear : 0,
+      startRpm: this.getDynoStartRpm(),
+      endRpm: this.profile.limiterCutRpm,
+      samples: this.dynoPendingSamples,
+      outcome: this.dynoPendingOutcome,
+      lastOutcome: this.dynoLastOutcome,
+    };
+    this.dynoPendingSamples = [];
+    this.dynoPendingOutcome = null;
+    return state;
+  }
+
+  private dynoRollerSpeedMs(): number {
+    if (this.gear <= 0) return 0;
+    const spec = this.profile.transmissions[this.transmission];
+    const totalRatio = spec.gears[this.gear - 1] * spec.finalDrive;
+    return ((this.rpm / 60) / totalRatio) * 2 * Math.PI * this.profile.wheelRadiusM;
+  }
+
+  private stepDynoRollers(dt: number, isSparkCut: boolean): void {
+    const p = this.profile;
+    if (this.dynoPhase === 'settle') {
+      this.rpm += (this.dynoStartRpm - this.rpm) * (1 - Math.exp(-5 * dt));
+      this.dynoTimer -= dt;
+    } else if (this.dynoPhase === 'pull') {
+      if (isSparkCut) {
+        this.endDynoMeasurement('complete');
+        this.dynoPhase = 'coast';
+      } else {
+        const fromRpm = this.rpm;
+        this.rpm = Math.min(p.limiterCutRpm + 5, this.rpm + this.dynoRampRpmPerSec * dt);
+        // Measure on a fixed RPM grid so results don't depend on frame rate.
+        // At WOT with no cut, crank torque at a given RPM is the full-load curve value.
+        while (this.dynoNextSampleRpm <= Math.min(this.rpm, p.limiterCutRpm)) {
+          if (this.dynoNextSampleRpm >= fromRpm - DYNO_SAMPLE_STEP_RPM) {
+            this.dynoPendingSamples.push({
+              rpm: this.dynoNextSampleRpm,
+              torqueNm: sampleMaxTorqueNm(p, this.dynoNextSampleRpm),
+            });
+          }
+          this.dynoNextSampleRpm += DYNO_SAMPLE_STEP_RPM;
+        }
+      }
+    } else if (this.dynoPhase === 'coast') {
+      this.rpm -= (900 + this.rpm * 0.16) * dt;
+      if (this.rpm <= p.idleRpm + 350) {
+        this.dynoPhase = 'ready';
+        this.gear = 0;
+        this.launchBite = 0;
+      }
+    }
+    this.speedMs = this.dynoRollerSpeedMs();
+  }
+
   public setEngine(engineId: EngineId): EngineProfile {
     this.profile = ENGINES[engineId];
     this.gear = 0;
@@ -88,6 +257,8 @@ export class EngineDrivetrain {
     this.autoBlipTimer = 0;
     this.overrunWindowTimer = 0;
     this.launchBite = 0;
+    this.endDynoMeasurement('aborted');
+    if (this.dynoEnabled) this.dynoPhase = 'ready';
 
     if (this.lifecycle === 'running') {
       this.rpm = this.profile.idleRpm + 180;
@@ -112,6 +283,8 @@ export class EngineDrivetrain {
     this.overrunWindowTimer = 0;
     this.launchBite = 0;
     this.pendingEvents = [];
+    this.endDynoMeasurement('aborted');
+    if (this.dynoEnabled) this.dynoPhase = 'ready';
   }
 
   public toggleIgnition(): void {
@@ -130,22 +303,27 @@ export class EngineDrivetrain {
     }
   }
 
-  public setTransmission(mode: TransmissionMode): void {
-    if (this.transmission === mode) return;
+  /** Returns false when the change is refused (gearbox is locked during a dyno run). */
+  public setTransmission(mode: TransmissionMode): boolean {
+    if (this.transmission === mode) return true;
+    if (this.isDynoRunActive()) return false;
     this.transmission = mode;
     const maxGear = this.profile.transmissions[mode].gears.length;
     if (this.gear > maxGear) {
       this.gear = maxGear;
     }
+    return true;
   }
 
   public setNeutral(): void {
+    if (this.dynoEnabled) return;
     this.gear = 0;
     this.shiftCutTimer = 0;
     this.autoBlipTimer = 0;
   }
 
   public shiftUp(): boolean {
+    if (this.dynoEnabled) return false;
     const spec = this.profile.transmissions[this.transmission];
     if (this.gear >= spec.gears.length) return false;
 
@@ -183,7 +361,7 @@ export class EngineDrivetrain {
   }
 
   public shiftDown(): boolean {
-    if (this.gear <= 0) return false;
+    if (this.dynoEnabled || this.gear <= 0) return false;
 
     const spec = this.profile.transmissions[this.transmission];
     const nextGear = this.gear - 1;
@@ -225,8 +403,26 @@ export class EngineDrivetrain {
     return wheelRps * totalRatio * 60;
   }
 
-  public step(dtRaw: number, input: DriverInput): DrivetrainSnapshot {
+  public step(dtRaw: number, driverInput: DriverInput): DrivetrainSnapshot {
     const dt = Math.min(0.05, Math.max(0.001, dtRaw));
+
+    // Engine died / switched off mid-run → drop back to the ready state
+    if (this.lifecycle !== 'running' && this.isDynoRunActive()) {
+      this.endDynoMeasurement('aborted');
+      this.dynoPhase = 'ready';
+      this.gear = 0;
+    }
+    // Settle → pull transition happens before pedals are decided so the first pull frame is WOT
+    if (this.dynoPhase === 'settle' && this.dynoTimer <= 0) this.dynoPhase = 'pull';
+    // During a dyno run the operator script owns the pedals
+    const dynoRun = this.isDynoRunActive();
+    const input: DriverInput = dynoRun
+      ? {
+          throttle: this.dynoPhase === 'pull' ? 1 : this.dynoPhase === 'settle' ? 0.32 : 0,
+          brake: 0,
+          clutch: 0,
+        }
+      : driverInput;
     const events = this.pendingEvents;
     this.pendingEvents = [];
 
@@ -421,7 +617,9 @@ export class EngineDrivetrain {
 
       const clutchCoupling = 1 - clutchDisengage;
 
-      if (this.gear === 0 || clutchCoupling < 0.05) {
+      if (dynoRun) {
+        this.stepDynoRollers(dt, isSparkCut);
+      } else if (this.gear === 0 || clutchCoupling < 0.05) {
         const angularAccel = netEngineTorque / p.flywheelInertia;
         this.rpm += ((angularAccel * 60) / (2 * Math.PI)) * dt;
 
@@ -512,6 +710,7 @@ export class EngineDrivetrain {
       intakeStageLabel,
       crankAngleDeg: this.crankAngleDeg,
       exhaustHeat: this.exhaustHeat,
+      dyno: this.takeDynoState(),
       events,
     };
   }
