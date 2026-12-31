@@ -119,6 +119,14 @@
                   </div>
                 </div>
 
+                <div class="control-group" role="group" aria-label="Sound model">
+                  <span class="control-label">Sound</span>
+                  <div class="segmented" id="sound-toggle">
+                    <button type="button" class="seg-btn is-active" data-value="physics" aria-pressed="true" title="Physics: engine-sim style gas dynamics (cylinder pressure, valve flow, combustion)">Physics</button>
+                    <button type="button" class="seg-btn" data-value="synth" aria-pressed="false" title="Synth: Revify's original procedural engine voice (BOV, pops, STUTUTU)">Synth</button>
+                  </div>
+                </div>
+
                 <div class="volume-control">
                   <label for="volume-slider" class="control-label">Vol</label>
                   <input id="volume-slider" type="range" min="0" max="1" step="0.01" value="0.78" />

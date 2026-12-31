@@ -6,6 +6,10 @@ import {
   ExhaustPipeId,
 } from '../sim/specs';
 import { DrivetrainSnapshot } from '../sim/drivetrain';
+import { PHYSICS_PIPES, buildPhysicsSpec } from './physicsSpecs';
+
+/** 'physics' = engine-sim gas-dynamics port, 'synth' = Revify's original procedural synth. */
+export type SoundModel = 'physics' | 'synth';
 
 /**
  * Main-thread Web Audio controller for the multi-engine AudioWorklet.
@@ -23,6 +27,15 @@ export class MultiEngineAudio {
   private dryGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
+
+  // engine-sim physics path: gas dynamics → exhaust impulse response → leveler
+  private physicsNode: AudioWorkletNode | null = null;
+  private exhaustIR: ConvolverNode | null = null;
+  private levelerNode: AudioWorkletNode | null = null;
+  private physicsGain: GainNode | null = null;
+  private synthGain: GainNode | null = null;
+  private irCache = new Map<string, Promise<AudioBuffer>>();
+  private soundModel: SoundModel = 'physics';
 
   private profile: EngineProfile = ENGINES['porsche-gt3'];
   private pipeId: ExhaustPipeId = 'akrapovic-ti';
@@ -53,7 +66,10 @@ export class MultiEngineAudio {
     const ctx = new AudioCtx({ latencyHint: 'interactive' });
     this.ctx = ctx;
 
-    await ctx.audioWorklet.addModule('/worklets/flat6-processor.js');
+    await Promise.all([
+      ctx.audioWorklet.addModule('/worklets/flat6-processor.js'),
+      ctx.audioWorklet.addModule('/worklets/engine-sim-processor.js'),
+    ]);
 
     const worklet = new AudioWorkletNode(ctx, 'flat6-worklet-processor', {
       numberOfInputs: 0,
@@ -104,12 +120,46 @@ export class MultiEngineAudio {
     analyser.smoothingTimeConstant = 0.72;
     this.analyser = analyser;
 
+    // Original synth path (voicing EQ applies only here)
+    const synthGain = ctx.createGain();
+    this.synthGain = synthGain;
     worklet.connect(lowShelf);
     lowShelf.connect(midPeak);
     midPeak.connect(highPeak);
+    highPeak.connect(synthGain);
 
-    highPeak.connect(dryGain);
-    highPeak.connect(convolver);
+    // engine-sim physics path
+    // Output 0: exhaust pressure signal (pre-IR, engine-sim units). Output 1: turbo/intake sound.
+    const physicsNode = new AudioWorkletNode(ctx, 'engine-sim-processor', {
+      numberOfInputs: 0,
+      numberOfOutputs: 2,
+      outputChannelCount: [1, 1],
+    });
+    const exhaustIR = ctx.createConvolver();
+    exhaustIR.normalize = false; // engine-sim scales the IR itself (int16 × volume)
+    exhaustIR.channelCount = 1;
+    exhaustIR.channelCountMode = 'explicit';
+    const levelerNode = new AudioWorkletNode(ctx, 'engine-sim-leveler', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+    });
+    const physicsGain = ctx.createGain();
+    this.physicsNode = physicsNode;
+    this.exhaustIR = exhaustIR;
+    this.levelerNode = levelerNode;
+    this.physicsGain = physicsGain;
+    physicsNode.connect(exhaustIR, 0);
+    exhaustIR.connect(levelerNode);
+    levelerNode.connect(physicsGain);
+    // Turbo whine / surge / BOV are heard at the intake, not through the tailpipe IR
+    physicsNode.connect(physicsGain, 1);
+
+    // Both paths share the acoustic space (garage / pit wall) and master chain
+    for (const g of [synthGain, physicsGain]) {
+      g.connect(dryGain);
+      g.connect(convolver);
+    }
     convolver.connect(wetGain);
 
     dryGain.connect(compressor);
@@ -127,9 +177,81 @@ export class MultiEngineAudio {
     this.pushEngineConfig(this.profile);
     this.pushPipeConfig(this.pipeId);
     this.applyVoicingEQ();
+    this.applySoundModel();
+  }
+
+  private loadImpulseResponse(file: string, volume: number): Promise<AudioBuffer> {
+    const key = `${file}@${volume}`;
+    let pending = this.irCache.get(key);
+    if (!pending && this.ctx) {
+      const ctx = this.ctx;
+      pending = fetch(`/impulse-responses/${file}`)
+        .then((r) => {
+          if (!r.ok) throw new Error(`IR ${file}: HTTP ${r.status}`);
+          return r.arrayBuffer();
+        })
+        .then((data) => ctx.decodeAudioData(data))
+        .then((decoded) => {
+          // engine-sim: int16 samples × IR volume, trimmed after the last sample with |s| > 100
+          const src = decoded.getChannelData(0);
+          let last = 0;
+          for (let i = 0; i < src.length; i++) if (Math.abs(src[i]) * 32768 > 100) last = i + 1;
+          const out = ctx.createBuffer(1, Math.max(1, last), decoded.sampleRate);
+          const dst = out.getChannelData(0);
+          const scale = 32768 * volume;
+          for (let i = 0; i < dst.length; i++) dst[i] = src[i] * scale;
+          return out;
+        });
+      pending.catch(() => this.irCache.delete(key));
+      this.irCache.set(key, pending);
+    }
+    return pending ?? Promise.reject(new Error('Audio not started'));
+  }
+
+  private pushPhysicsEngine(profile: EngineProfile): void {
+    if (!this.physicsNode || !this.levelerNode) return;
+    const spec = buildPhysicsSpec(profile);
+    this.physicsNode.port.postMessage({ type: 'configure', spec });
+    this.levelerNode.port.postMessage({ type: 'reference', refLevelDb: spec.synth.refLevelDb });
+  }
+
+  private pushPhysicsPipe(pipeId: ExhaustPipeId): void {
+    if (!this.physicsNode) return;
+    const pipe = PHYSICS_PIPES[pipeId];
+    this.physicsNode.port.postMessage({
+      type: 'pipe',
+      pipe: { outletFlowScale: pipe.outletFlowScale, audioVolumeScale: pipe.audioVolumeScale },
+    });
+    this.levelerNode?.port.postMessage({ type: 'trim', db: pipe.outputTrimDb });
+    void this.loadImpulseResponse(pipe.impulseResponse, pipe.irVolume)
+      .then((buffer) => {
+        if (this.exhaustIR && this.pipeId === pipeId) this.exhaustIR.buffer = buffer;
+      })
+      .catch((err) => console.error('Failed to load exhaust impulse response:', err));
+  }
+
+  private applySoundModel(): void {
+    if (!this.ctx || !this.physicsGain || !this.synthGain) return;
+    const now = this.ctx.currentTime;
+    const physics = this.soundModel === 'physics';
+    this.physicsGain.gain.setTargetAtTime(physics ? 1 : 0, now, 0.03);
+    this.synthGain.gain.setTargetAtTime(physics ? 0 : 1, now, 0.03);
+    // Only the audible model runs its DSP
+    this.physicsNode?.port.postMessage({ type: 'active', active: physics });
+    this.workletNode?.port.postMessage({ type: 'active', active: !physics });
+  }
+
+  public setSoundModel(model: SoundModel): void {
+    this.soundModel = model;
+    if (this.ready) this.applySoundModel();
+  }
+
+  public getSoundModel(): SoundModel {
+    return this.soundModel;
   }
 
   private pushEngineConfig(profile: EngineProfile): void {
+    this.pushPhysicsEngine(profile);
     if (!this.workletNode) return;
     const a = profile.audio;
     this.workletNode.port.postMessage({
@@ -159,6 +281,7 @@ export class MultiEngineAudio {
   }
 
   private pushPipeConfig(pipeId: ExhaustPipeId): void {
+    this.pushPhysicsPipe(pipeId);
     if (!this.workletNode) return;
     const pipe = EXHAUST_PIPES[pipeId];
     this.workletNode.port.postMessage({
@@ -209,6 +332,7 @@ export class MultiEngineAudio {
   public stopImmediately(): void {
     if (this.ready && this.workletNode) {
       this.workletNode.port.postMessage({ type: 'silence' });
+      this.physicsNode?.port.postMessage({ type: 'silence' });
     }
   }
 
@@ -283,6 +407,16 @@ export class MultiEngineAudio {
       const baseMid = p.audio.eqMidFreqHz;
       this.midPeak.frequency.setTargetAtTime(baseMid + rpmNorm * 480, this.ctx.currentTime, 0.03);
     }
+
+    this.physicsNode?.port.postMessage({
+      type: 'params',
+      rpm: snapshot.rpm,
+      throttle: snapshot.effectiveThrottle,
+      boostBar: snapshot.boostBar,
+      shiftCut: snapshot.shiftCut,
+      limitRpm: snapshot.limitRpm,
+      lifecycle: snapshot.lifecycle,
+    });
 
     this.workletNode.port.postMessage({
       type: 'params',
