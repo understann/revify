@@ -6,6 +6,7 @@ import {
   rpmToHorsepower,
   sampleMaxTorqueNm,
 } from './specs';
+import { variableTractLengthIn } from '../audio/physicsSpecs';
 
 export type EngineLifecycle = 'off' | 'cranking' | 'running';
 
@@ -80,6 +81,12 @@ export interface DrivetrainSnapshot {
   powerHp: number;
   boostBar: number;      // 0..2.5 bar for twin-turbo engines
   sparkCut: boolean;
+  /** Rev-limiter cut fraction 0..1 (progressive fuel cut) — 1 while a hard cut is active. */
+  limiterCut: number;
+  /** Limit currently in force (lower stationary limit when parked / no load). */
+  limitRpm: number;
+  /** DCT upshift ignition cut (separate from the rev limiter). */
+  shiftCut: boolean;
   intakeStageLabel: string;
   crankAngleDeg: number; // 0..720 continuous
   exhaustHeat: number;   // 0..1
@@ -99,6 +106,8 @@ export class EngineDrivetrain {
   public boostBar = 0;
 
   private sparkCut = false;
+  private limiterCut = 0;
+  private limitRpm = 0;
   private crankTimer = 0;
   private startFlareTimer = 0;
 
@@ -523,13 +532,22 @@ export class EngineDrivetrain {
           : 0;
       const totalThrottle = Math.min(1, Math.max(effectiveThrottle, idleAssist));
 
-      if (this.rpm >= p.limiterCutRpm) {
-        this.sparkCut = true;
-      } else if (this.rpm <= p.limiterResumeRpm) {
-        this.sparkCut = false;
+      // Rev limiter. Stationary + no load (neutral / clutch in) → the lower stationary limit.
+      const stationary = this.speedMs < 0.8 && (this.gear === 0 || clutchDisengage > 0.5);
+      this.limitRpm = stationary && p.limiter.stationaryRpm ? p.limiter.stationaryRpm : p.limiterCutRpm;
+      if (p.limiter.type === 'fuel-progressive') {
+        // Cylinder-selective injector cut ramps in over the window below the limit
+        const w = Math.max(1, p.limiter.windowRpm);
+        this.limiterCut = Math.min(1, Math.max(0, (this.rpm - (this.limitRpm - w)) / w));
+        this.sparkCut = this.limiterCut >= 0.5;
+      } else {
+        const hysteresis = p.limiterCutRpm - p.limiterResumeRpm;
+        if (this.rpm >= this.limitRpm) this.sparkCut = true;
+        else if (this.rpm <= this.limitRpm - hysteresis) this.sparkCut = false;
+        this.limiterCut = this.sparkCut ? 1 : 0;
       }
 
-      const isSparkCut = this.sparkCut || this.shiftCutTimer > 0;
+      const isSparkCut = (p.limiter.type === 'ignition-hard' && this.sparkCut) || this.shiftCutTimer > 0;
 
       // Turbo Boost Spool & BOV / No-BOV STUTUTU Compressor Surge model
       if (p.turboStyle !== 'none') {
@@ -556,10 +574,13 @@ export class EngineDrivetrain {
           this.boostBar > liftThresholdBoost &&
           this.bovCooldown <= 0
         ) {
-          events.push({
-            type: isBigSingle ? 'compressor_surge' : 'bov_flutter',
-            intensity: Math.min(1, Math.max(0.35, this.boostBar / p.maxBoostBar)),
-          });
+          // Recirculating diverter valves return the charge to the intake silently: no event
+          if (p.turboStyle !== 'twin-recirc') {
+            events.push({
+              type: isBigSingle ? 'compressor_surge' : 'bov_flutter',
+              intensity: Math.min(1, Math.max(0.35, this.boostBar / p.maxBoostBar)),
+            });
+          }
           this.bovCooldown = isBigSingle ? 0.52 : 0.45;
           this.recentPeakThrottle = 0;
         }
@@ -571,7 +592,8 @@ export class EngineDrivetrain {
       const pumpingFrictionNm =
         (p.layout === 'v12' ? 28 : p.layout === 'v8-hotv' ? 24 : 18) +
         (this.rpm / p.redlineRpm) * (p.layout === 'v12' ? 115 : p.layout === 'v8-hotv' ? 96 : 78);
-      const combustionTorque = isSparkCut ? 0 : maxTorque * totalThrottle;
+      const fuelCutScale = p.limiter.type === 'fuel-progressive' ? 1 - this.limiterCut : 1;
+      const combustionTorque = isSparkCut ? 0 : maxTorque * totalThrottle * fuelCutScale;
       const netEngineTorque = combustionTorque - pumpingFrictionNm * (1 - totalThrottle * 0.35);
 
       torqueNm = Math.max(0, combustionTorque);
@@ -618,7 +640,7 @@ export class EngineDrivetrain {
       const clutchCoupling = 1 - clutchDisengage;
 
       if (dynoRun) {
-        this.stepDynoRollers(dt, isSparkCut);
+        this.stepDynoRollers(dt, isSparkCut || this.sparkCut); // pull ends when the limiter engages (either type)
       } else if (this.gear === 0 || clutchCoupling < 0.05) {
         const angularAccel = netEngineTorque / p.flywheelInertia;
         this.rpm += ((angularAccel * 60) / (2 * Math.PI)) * dt;
@@ -673,13 +695,14 @@ export class EngineDrivetrain {
       if (p.isTwinTurbo) {
         intakeStageLabel = `${this.boostBar.toFixed(2)} bar`;
       } else if (p.layout === 'v12') {
-        if (this.rpm >= 6200 && effectiveThrottle > 0.2) {
-          const pct = Math.min(100, Math.round(((this.rpm - 5000) / 4200) * 100));
-          intakeStageLabel = `Short ${pct}%`;
-        } else if (this.rpm >= 3200 && effectiveThrottle > 0.15) {
-          intakeStageLabel = 'Mid Tract';
+        // Sliding intake tracts: same schedule the physics audio model uses
+        const tractIn = variableTractLengthIn(p.id, this.rpm);
+        if (tractIn !== null) {
+          const table = [variableTractLengthIn(p.id, 0) ?? tractIn, variableTractLengthIn(p.id, 20000) ?? tractIn];
+          const stage = tractIn >= table[0] - 0.05 ? 'Long' : tractIn <= table[1] + 0.05 ? 'Short' : 'Sliding';
+          intakeStageLabel = `${stage} · ${Math.round(tractIn * 25.4)} mm`;
         } else {
-          intakeStageLabel = 'Long Tract';
+          intakeStageLabel = 'Fixed Tract';
         }
       } else {
         if (this.rpm >= 5200 && effectiveThrottle > 0.25) {
@@ -707,6 +730,9 @@ export class EngineDrivetrain {
       powerHp: rpmToHorsepower(this.rpm, torqueNm),
       boostBar: this.boostBar,
       sparkCut: this.sparkCut || this.shiftCutTimer > 0,
+      limiterCut: this.lifecycle === 'running' ? this.limiterCut : 0,
+      limitRpm: this.limitRpm || p.limiterCutRpm,
+      shiftCut: this.shiftCutTimer > 0,
       intakeStageLabel,
       crankAngleDeg: this.crankAngleDeg,
       exhaustHeat: this.exhaustHeat,

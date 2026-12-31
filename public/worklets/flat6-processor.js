@@ -215,7 +215,9 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
     this.port.onmessage = (event) => {
       const msg = event.data;
       if (!msg) return;
-      if (msg.type === 'configure') {
+      if (msg.type === 'active') {
+        this.inactive = !msg.active;
+      } else if (msg.type === 'configure') {
         this.applyConfig(msg.config);
       } else if (msg.type === 'pipe') {
         this.pipe = { ...this.pipe, ...msg.pipe };
@@ -372,6 +374,10 @@ class MultiEngineWorkletProcessor extends AudioWorkletProcessor {
   process(_inputs, outputs) {
     const output = outputs[0];
     if (!output || output.length === 0) return true;
+    if (this.inactive) {
+      for (const ch of output) ch.fill(0);
+      return true;
+    }
     const outL = output[0];
     const outR = output.length > 1 ? output[1] : null;
     const frames = outL.length;

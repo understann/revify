@@ -9,7 +9,7 @@ import {
   TransmissionMode,
 } from './sim/specs';
 import { EngineDrivetrain } from './sim/drivetrain';
-import { MultiEngineAudio } from './audio/engineAudio';
+import { MultiEngineAudio, SoundModel } from './audio/engineAudio';
 import { EngineTachometer } from './visuals/tachometer';
 import { MultiEngineVisualizer } from './visuals/engineCutaway';
 import { CockpitControls } from './ui/controls';
@@ -345,6 +345,10 @@ function bootstrap(): void {
     ensureAudioReady();
     drivetrain.stopEngine();
     const profile = drivetrain.setEngine(engineId);
+    if (profile.defaultPipe) {
+      activePipe = profile.defaultPipe;
+      if (pipeSelect) pipeSelect.value = activePipe;
+    }
     audio.setEngine(profile);
     audio.setExhaustPipe(activePipe);
     applyEngineUI(profile);
@@ -407,6 +411,10 @@ function bootstrap(): void {
   wireSegmentedControl<DynoBasis>('dyno-basis-toggle', (basis) => {
     dyno.setBasis(basis);
     updateDynoLabels();
+  });
+
+  wireSegmentedControl<SoundModel>('sound-toggle', (model) => {
+    audio.setSoundModel(model);
   });
 
   wireSegmentedControl<AcousticSpace>('space-toggle', (space) => {
@@ -500,8 +508,12 @@ function bootstrap(): void {
             statusText.textContent = 'Ignition Off · Press R or Start Engine';
           } else if (snap.lifecycle === 'cranking') {
             statusText.textContent = `Starter Cranking · ${p.displacementLabel}`;
-          } else if (snap.sparkCut) {
-            statusText.textContent = `${p.redlineRpm.toLocaleString()} RPM Hard Ignition Cut`;
+          } else if (snap.limiterCut > 0 && !snap.shiftCut) {
+            const stationary = snap.limitRpm < p.limiterCutRpm;
+            const kind = p.limiter.type === 'fuel-progressive' ? 'Fuel Cut' : 'Hard Ignition Cut';
+            statusText.textContent = stationary
+              ? `Stationary Limiter · ${snap.limitRpm.toLocaleString()} RPM ${kind}`
+              : `${snap.limitRpm.toLocaleString()} RPM ${kind}`;
           } else if (dynoMode) {
             statusText.textContent = `On Dyno · ${snap.gear === 0 ? 'Neutral' : `Gear ${snap.gear} locked`}`;
           } else {

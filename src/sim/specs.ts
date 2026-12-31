@@ -4,7 +4,8 @@ export type EngineId =
   | 'lambo-temerario'
   | 'supra-2jz';
 export type EngineLayout = 'boxer6' | 'v12' | 'v8-hotv' | 'inline6-turbo';
-export type TurboStyle = 'none' | 'twin-bov' | 'single-surge';
+/** twin-bov: atmospheric blow-off valves · twin-recirc: OEM recirculating diverter valves (quiet) · single-surge: no BOV */
+export type TurboStyle = 'none' | 'twin-bov' | 'twin-recirc' | 'single-surge';
 export type TransmissionMode = 'dct' | 'manual';
 export type ExhaustPipeId =
   | 'oem-stainless'
@@ -191,6 +192,8 @@ export interface EngineProfile {
   intakeLabel: string;
   isTwinTurbo: boolean;
   turboStyle: TurboStyle;
+  /** Exhaust fitted when entering the cockpit (e.g. the factory system); omit to keep the current choice. */
+  defaultPipe?: ExhaustPipeId;
   maxBoostBar: number;
   cylinders: readonly CylinderSpec[];
   firingOrderLabel: string;
@@ -203,6 +206,14 @@ export interface EngineProfile {
   shiftLightFlashRpm: number;
   limiterCutRpm: number;
   limiterResumeRpm: number;
+  /**
+   * How the rev limiter cuts. 'fuel-progressive': OEM cylinder-selective injector cut that ramps
+   * in over `windowRpm` below the limit (holds RPM with a stutter, no afterfire).
+   * 'ignition-hard': aftermarket all-cylinder spark cut with hysteresis down to limiterResumeRpm
+   * (unburnt fuel reaches the hot exhaust and afterfires).
+   * stationaryRpm: lower no-load limit while the car is stationary (e.g. 992 GT3 ≈ 3,800 RPM).
+   */
+  limiter: { type: 'fuel-progressive' | 'ignition-hard'; windowRpm: number; stationaryRpm?: number };
   maxDisplayRpm: number;
   vehicleMassKg: number;
   dragAreaCdA: number;
@@ -235,6 +246,7 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     powerUnit: 'PS',
     intakeLabel: 'Intake Flap',
     isTwinTurbo: false,
+    defaultPipe: 'oem-stainless', // factory exhaust
     turboStyle: 'none',
     maxBoostBar: 0,
     firingOrderLabel: '1-6-2-4-3-5',
@@ -245,8 +257,9 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     warnRpm: 8400,
     shiftLightStartRpm: 6400,
     shiftLightFlashRpm: 8720,
-    limiterCutRpm: 9020,
-    limiterResumeRpm: 8860,
+    limiterCutRpm: 9000, // Porsche: limiter cuts in at 9,000 RPM
+    limiterResumeRpm: 8850,
+    limiter: { type: 'fuel-progressive', windowRpm: 150, stationaryRpm: 3800 }, // 992.1 stationary limit ≈ 3,800 RPM
     maxDisplayRpm: 10000,
     vehicleMassKg: 1435,
     dragAreaCdA: 0.72,
@@ -336,6 +349,7 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     powerUnit: 'cv',
     intakeLabel: 'Sliding Tracts',
     isTwinTurbo: false,
+    defaultPipe: 'oem-stainless', // factory exhaust
     turboStyle: 'none',
     maxBoostBar: 0,
     firingOrderLabel: '1-7-5-11-3-9-6-12-2-8-4-10',
@@ -346,8 +360,9 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     warnRpm: 8900,
     shiftLightStartRpm: 6800,
     shiftLightFlashRpm: 9250,
-    limiterCutRpm: 9520,
-    limiterResumeRpm: 9360,
+    limiterCutRpm: 9500, // Ferrari: max revs 9,500 RPM
+    limiterResumeRpm: 9350,
+    limiter: { type: 'fuel-progressive', windowRpm: 150 },
     maxDisplayRpm: 10000,
     vehicleMassKg: 1560,
     dragAreaCdA: 0.70,
@@ -429,9 +444,9 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     model: 'Temerario (L411)',
     brandTitle: 'Temerario V8',
     brandSub: 'Lamborghini L411 · 4.0L Hot-V Twin-Turbo Flat-Plane V8 · 10,000 RPM',
-    garageSummary: '10,000 RPM flat-plane Hot-V twin-turbo V8 with 2.5 bar boost, electric torque fill, and BOV flutter on throttle lift.',
+    garageSummary: '10,000 RPM flat-plane Hot-V twin-turbo V8 (90 × 78.5 mm, 9.3:1) with 2.5 bar absolute boost, electric torque fill, and factory recirculating diverter valves.',
     displacementLabel: '4.0L Hot-V V8',
-    aspirationLabel: 'Twin-Turbo (2.5 bar) · Flat-Plane',
+    aspirationLabel: 'Twin-Turbo (1.5 bar) · Flat-Plane',
     peakOutputLabel: '800 PS ICE / 920 CV',
     peakTorqueLabel: '730 Nm @ 4,000–7,000 RPM',
     tachBadge: 'TEMERARIO',
@@ -442,18 +457,20 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     powerUnit: 'PS',
     intakeLabel: 'Turbo Boost',
     isTwinTurbo: true,
-    turboStyle: 'twin-bov',
-    maxBoostBar: 2.5,
+    turboStyle: 'twin-recirc',
+    defaultPipe: 'oem-stainless',
+    maxBoostBar: 1.5, // 2.5 bar absolute per Lamborghini
     firingOrderLabel: '1-8-3-6-4-5-2-7',
     harmonicOrders: [4, 8, 12],
     spectrumMaxHz: 3000,
     idleRpm: 860,
-    redlineRpm: 10000,
+    redlineRpm: 10250, // Lamborghini: 10,250 RPM redline (marketed as a 10,000 RPM car)
     warnRpm: 9350,
     shiftLightStartRpm: 7200,
     shiftLightFlashRpm: 9700,
-    limiterCutRpm: 10040,
-    limiterResumeRpm: 9880,
+    limiterCutRpm: 10250,
+    limiterResumeRpm: 10100,
+    limiter: { type: 'fuel-progressive', windowRpm: 150 },
     maxDisplayRpm: 11000,
     vehicleMassKg: 1690,
     dragAreaCdA: 0.74,
@@ -479,7 +496,7 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
       [850,  410], // Axial-flux e-motor torque fill
       [2000, 560],
       [3200, 690],
-      [4000, 730], // Peak twin-turbo plateau (2.5 bar)
+      [4000, 730], // Peak twin-turbo plateau (2.5 bar abs)
       [5500, 730],
       [7000, 730],
       [8200, 680],
@@ -534,9 +551,9 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     model: 'Supra MK4 (2JZ-GTE)',
     brandTitle: 'Supra 2JZ-GTE',
     brandSub: 'Toyota 2JZ-GTE · 3.0L Big Single Turbo Inline-6 · 8,500 RPM',
-    garageSummary: 'Built big-single-turbo iron-block Inline-6 with 2.4 bar boost, Getrag V160 gearing, and raw No-BOV STUTUTU compressor surge.',
+    garageSummary: 'Built big-single-turbo iron-block Inline-6 with 1.6 bar boost, Getrag V160 gearing, and raw No-BOV STUTUTU compressor surge.',
     displacementLabel: '3.0L Inline-6 Turbo',
-    aspirationLabel: 'Big Single Turbo (2.4 bar) · No BOV',
+    aspirationLabel: 'Big Single Turbo (1.6 bar) · No BOV',
     peakOutputLabel: '850 PS @ 7,800 RPM',
     peakTorqueLabel: '820 Nm @ 5,800 RPM',
     tachBadge: '2JZ-GTE',
@@ -547,8 +564,9 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     powerUnit: 'PS',
     intakeLabel: 'Single Turbo',
     isTwinTurbo: true,
+    defaultPipe: 'akrapovic-ti', // built car: aftermarket titanium system
     turboStyle: 'single-surge',
-    maxBoostBar: 2.4,
+    maxBoostBar: 1.6, // physics-consistent with the 820 Nm / 850 PS build on the 2JZ head
     firingOrderLabel: '1-5-3-6-2-4',
     harmonicOrders: [3, 6, 9],
     spectrumMaxHz: 2400,
@@ -557,8 +575,9 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
     warnRpm: 7900,
     shiftLightStartRpm: 5800,
     shiftLightFlashRpm: 8200,
-    limiterCutRpm: 8540,
-    limiterResumeRpm: 8360,
+    limiterCutRpm: 8500, // built car: aftermarket ECU hard ignition cut
+    limiterResumeRpm: 8300,
+    limiter: { type: 'ignition-hard', windowRpm: 0 },
     maxDisplayRpm: 9000,
     vehicleMassKg: 1510,
     dragAreaCdA: 0.68,
