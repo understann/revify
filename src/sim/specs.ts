@@ -2,8 +2,11 @@ export type EngineId =
   | 'porsche-gt3'
   | 'ferrari-12cilindri'
   | 'lambo-temerario'
-  | 'supra-2jz';
-export type EngineLayout = 'boxer6' | 'v12' | 'v8-hotv' | 'inline6-turbo';
+  | 'supra-2jz'
+  | 'rx7-13b'
+  | 'lexus-lfa'
+  | 'honda-fl5';
+export type EngineLayout = 'boxer6' | 'v12' | 'v10' | 'v8-hotv' | 'inline6-turbo' | 'inline4-turbo' | 'rotary2';
 /** twin-bov: atmospheric blow-off valves · twin-recirc: OEM recirculating diverter valves (quiet) · single-surge: no BOV */
 export type TurboStyle = 'none' | 'twin-bov' | 'twin-recirc' | 'single-surge';
 export type TransmissionMode = 'dct' | 'manual';
@@ -195,7 +198,15 @@ export interface EngineProfile {
   /** Exhaust fitted when entering the cockpit (e.g. the factory system); omit to keep the current choice. */
   defaultPipe?: ExhaustPipeId;
   maxBoostBar: number;
+  /**
+   * Firing events per 720° of crank/eccentric shaft. For a rotary these are the rotor firings
+   * (each rotor fires once per shaft revolution), not the three working chambers per rotor.
+   */
   cylinders: readonly CylinderSpec[];
+  /** Wankel rotary: number of rotors (the physics model builds 3 working chambers per rotor). */
+  rotors?: number;
+  /** Sequential twin turbo: RPM above which (under load) the secondary turbo joins the primary. */
+  sequentialTurboRpm?: number;
   firingOrderLabel: string;
   harmonicOrders: readonly [number, number, number];
   spectrumMaxHz: number;
@@ -648,6 +659,333 @@ export const ENGINES: Record<EngineId, EngineProfile> = {
       eqHighGainDb: 2.4,
     },
   },
+  'rx7-13b': {
+    id: 'rx7-13b',
+    make: 'Mazda',
+    model: 'RX-7 FD3S (13B-REW)',
+    brandTitle: 'RX-7 13B-REW',
+    brandSub: 'Mazda 13B-REW · 2 × 654 cc Twin-Rotor Sequential Twin-Turbo · 8,000 RPM',
+    garageSummary: 'Twin-rotor Wankel with peripheral exhaust ports, side intake ports and Hitachi sequential twin turbos — the secondary joins at 4,500 RPM.',
+    displacementLabel: '1.3L Twin-Rotor',
+    aspirationLabel: 'Sequential Twin-Turbo (0.75 bar)',
+    peakOutputLabel: '280 PS @ 6,500 RPM',
+    peakTorqueLabel: '314 Nm @ 5,000 RPM',
+    tachBadge: '13B-REW',
+    cutawayTitle: 'Twin-Rotor Wankel · Rotors Fire 180° Apart',
+    layout: 'rotary2',
+    accentColor: '#F2C230',
+    redlineColor: '#E1261C',
+    powerUnit: 'PS',
+    intakeLabel: 'Seq. Twin Turbo',
+    isTwinTurbo: true,
+    turboStyle: 'twin-recirc', // factory air-bypass valve returns the charge to the intake
+    defaultPipe: 'oem-stainless',
+    maxBoostBar: 0.75, // ~10 psi stock (late JDM ECU)
+    firingOrderLabel: 'Rotor 1 · Rotor 2 (180°)',
+    harmonicOrders: [2, 4, 6], // 2 firings per eccentric-shaft revolution
+    spectrumMaxHz: 2000,
+    idleRpm: 750,
+    redlineRpm: 8000,
+    warnRpm: 7500,
+    shiftLightStartRpm: 6000,
+    shiftLightFlashRpm: 7800,
+    limiterCutRpm: 8000, // factory ECU fuel cut
+    limiterResumeRpm: 7900,
+    limiter: { type: 'fuel-progressive', windowRpm: 100 },
+    maxDisplayRpm: 9000,
+    vehicleMassKg: 1280,
+    dragAreaCdA: 0.58,
+    rollingCoeff: 0.014,
+    wheelRadiusM: 0.316, // 255/40 R17
+    flywheelInertia: 0.105, // light rotating assembly: revs very freely
+    drivetrainEfficiency: 0.88,
+    rotors: 2,
+    sequentialTurboRpm: 4500,
+    /**
+     * Each rotor fires once per eccentric-shaft revolution (one of its three faces), and the
+     * rotors are phased 180° apart: an even firing every 180° — the same rate as an inline-4.
+     */
+    cylinders: [
+      { id: 1, bank: 'left', bankIndex: 0, firingAngle: 0 },
+      { id: 2, bank: 'right', bankIndex: 0, firingAngle: 180 },
+      { id: 3, bank: 'left', bankIndex: 1, firingAngle: 360 },
+      { id: 4, bank: 'right', bankIndex: 1, firingAngle: 540 },
+    ],
+    // Late JDM (Type RS / Spirit R) curve: primary turbo alone below ~4,500 RPM, then both
+    torqueCurve: [
+      [750, 120],
+      [1500, 180],
+      [2500, 245],
+      [3500, 290],
+      [4200, 292],
+      [4600, 280], // primary → twin hand-over dip
+      [5000, 314],
+      [6000, 308],
+      [6500, 303],
+      [7000, 278], // 280 PS peak at 6,500 RPM, held within ~3% to 7,000
+      [7500, 252],
+      [8000, 222],
+      [8300, 180],
+    ],
+    transmissions: {
+      dct: {
+        label: '5-Speed Sequential',
+        shortLabel: 'Seq Dogbox',
+        gears: [3.483, 2.015, 1.391, 1.0, 0.762],
+        finalDrive: 4.1,
+        upshiftCutMs: 60,
+        downshiftBlipMs: 120,
+      },
+      manual: {
+        label: 'Mazda 5-Speed Manual',
+        shortLabel: '5MT',
+        gears: [3.483, 2.015, 1.391, 1.0, 0.762],
+        finalDrive: 4.1,
+        upshiftCutMs: 150,
+        downshiftBlipMs: 0,
+      },
+    },
+    audio: {
+      runnerDelays48k: [30, 32, 30, 32],
+      bankLeftLen48k: 120,
+      bankRightLen48k: 124,
+      tailpipeLen48k: 96,
+      pulseBaseWidth: 120,
+      pulseHarmonicBoost: 1.3,
+      intakeSweepBaseHz: 480,
+      intakeSweepTopHz: 1300,
+      intakeStage2StartRpm: 4500,
+      intakeGain: 0.7,
+      exhaustMidFormantBaseHz: 520,
+      exhaustHighFormantBaseHz: 1500,
+      starterCompressionsPerRev: 2,
+      eqLowGainDb: 4.0,
+      eqMidFreqHz: 760,
+      eqMidGainDb: 3.4,
+      eqHighFreqHz: 2700,
+      eqHighGainDb: 3.6,
+    },
+  },
+  'lexus-lfa': {
+    id: 'lexus-lfa',
+    make: 'Lexus',
+    model: 'LFA (1LR-GUE)',
+    brandTitle: 'LFA V10',
+    brandSub: 'Lexus 1LR-GUE · 4.8L 72° Naturally Aspirated V10 · 9,000 RPM',
+    garageSummary: '4,805 cc 72° V10 with ten individual throttle bodies, titanium valves and rods, dry sump, and a 9,000 RPM redline it reaches from idle in 0.6 s.',
+    displacementLabel: '4.8L 72° V10',
+    aspirationLabel: 'Naturally Aspirated · 10 ITBs',
+    peakOutputLabel: '560 PS @ 8,700 RPM',
+    peakTorqueLabel: '480 Nm @ 6,800 RPM',
+    tachBadge: 'LFA',
+    cutawayTitle: '72° V10 Cutaway · Even Firing Every 72°',
+    layout: 'v10',
+    accentColor: '#4FB3E8',
+    redlineColor: '#E1261C',
+    powerUnit: 'PS',
+    intakeLabel: 'Intake (ITB)',
+    isTwinTurbo: false,
+    turboStyle: 'none',
+    defaultPipe: 'oem-stainless', // factory titanium-silencer system with bypass valve
+    maxBoostBar: 0,
+    firingOrderLabel: '1-6-5-10-2-7-3-8-4-9',
+    harmonicOrders: [5, 10, 15], // 5 firings per crank revolution
+    spectrumMaxHz: 3200,
+    idleRpm: 1000, // measured ≈ 1,010 RPM on the reference recording
+    redlineRpm: 9000, // tachometer redline
+    warnRpm: 8500,
+    shiftLightStartRpm: 7000,
+    shiftLightFlashRpm: 8900,
+    limiterCutRpm: 9500, // maximum engine speed (Lexus quotes its torque band to 9,500 RPM)
+    limiterResumeRpm: 9350,
+    limiter: { type: 'fuel-progressive', windowRpm: 150 },
+    maxDisplayRpm: 10000,
+    vehicleMassKg: 1580, // ~1,480 kg dry
+    dragAreaCdA: 0.61, // Cd 0.31 × ~1.97 m²
+    rollingCoeff: 0.014,
+    wheelRadiusM: 0.355, // 315/35 ZR20 rear
+    flywheelInertia: 0.185, // solved so a WOT blip from idle reaches 9,000 RPM in 0.6 s (Lexus figure)
+    drivetrainEfficiency: 0.9,
+    /**
+     * Even-fire 72° V10: one firing every 72° of crank, strictly alternating banks (cyl 1–5 bank 1,
+     * 6–10 bank 2). Lexus doesn't publish the 1LR-GUE order; this is the common even-fire V10 order.
+     */
+    cylinders: [
+      { id: 1, bank: 'left', bankIndex: 0, firingAngle: 0 },
+      { id: 2, bank: 'left', bankIndex: 1, firingAngle: 288 },
+      { id: 3, bank: 'left', bankIndex: 2, firingAngle: 432 },
+      { id: 4, bank: 'left', bankIndex: 3, firingAngle: 576 },
+      { id: 5, bank: 'left', bankIndex: 4, firingAngle: 144 },
+      { id: 6, bank: 'right', bankIndex: 0, firingAngle: 72 },
+      { id: 7, bank: 'right', bankIndex: 1, firingAngle: 360 },
+      { id: 8, bank: 'right', bankIndex: 2, firingAngle: 504 },
+      { id: 9, bank: 'right', bankIndex: 3, firingAngle: 648 },
+      { id: 10, bank: 'right', bankIndex: 4, firingAngle: 216 },
+    ],
+    // Lexus anchors: 480 Nm @ 6,800 and 560 PS (452 Nm) @ 8,700 as the power peak. Lexus also quotes
+    // "90 % of torque from 3,700 to 9,500 RPM", but holding 432 Nm to 9,500 would make ~584 PS, so
+    // above 8,700 torque falls just fast enough to keep 560 PS the peak. Below 3,000 RPM (not
+    // published) the values come from the fitted physics model.
+    torqueCurve: [
+      [1000, 175],
+      [1500, 245],
+      [2000, 350],
+      [2500, 385],
+      [3000, 415],
+      [3700, 432],
+      [5000, 455],
+      [6000, 472],
+      [6800, 480],
+      [7500, 474],
+      [8000, 466],
+      [8700, 452],
+      [9000, 432],
+      [9500, 400],
+      [9800, 360],
+    ],
+    transmissions: {
+      dct: {
+        label: '6-Speed ASG',
+        shortLabel: 'ASG Auto',
+        gears: [3.231, 2.188, 1.609, 1.233, 0.97, 0.795],
+        finalDrive: 4.3,
+        upshiftCutMs: 150, // ASG: 0.2 s shifts in its fastest mode
+        downshiftBlipMs: 140,
+      },
+      manual: {
+        label: '6-Speed ASG (clutch pedal)',
+        shortLabel: 'ASG Manual',
+        gears: [3.231, 2.188, 1.609, 1.233, 0.97, 0.795],
+        finalDrive: 4.3,
+        upshiftCutMs: 200,
+        downshiftBlipMs: 0,
+      },
+    },
+    audio: {
+      runnerDelays48k: [38, 39, 38.5, 39.5, 38, 39, 38.5, 39.5, 38, 39],
+      bankLeftLen48k: 104,
+      bankRightLen48k: 107,
+      tailpipeLen48k: 70,
+      pulseBaseWidth: 112,
+      pulseHarmonicBoost: 1.3,
+      intakeSweepBaseHz: 620,
+      intakeSweepTopHz: 2000,
+      intakeStage2StartRpm: 5000,
+      intakeGain: 0.95,
+      exhaustMidFormantBaseHz: 740,
+      exhaustHighFormantBaseHz: 1950,
+      starterCompressionsPerRev: 5,
+      eqLowGainDb: 3.6,
+      eqMidFreqHz: 1050,
+      eqMidGainDb: 3.4,
+      eqHighFreqHz: 3300,
+      eqHighGainDb: 4.0,
+    },
+  },
+  'honda-fl5': {
+    id: 'honda-fl5',
+    make: 'Honda',
+    model: 'Civic Type R (FL5)',
+    brandTitle: 'Type R K20C1',
+    brandSub: 'Honda K20C1 · 2.0L VTEC Turbo Inline-4 · 7,000 RPM',
+    garageSummary: '1,996 cc direct-injected DOHC inline-4 with a single mono-scroll turbo, VTEC on the exhaust cam, dual VTC and a lighter flywheel, through a rev-matching 6-speed manual to the front wheels.',
+    displacementLabel: '2.0L Inline-4 Turbo',
+    aspirationLabel: 'Single Turbo · Recirculating BOV',
+    peakOutputLabel: '330 PS @ 6,500 RPM',
+    peakTorqueLabel: '420 Nm @ 2,600–4,000 RPM',
+    tachBadge: 'TYPE R',
+    cutawayTitle: 'Inline-4 Single Turbo · Firing Order 1-3-4-2',
+    layout: 'inline4-turbo',
+    accentColor: '#E4002B',
+    redlineColor: '#E1261C',
+    powerUnit: 'PS',
+    intakeLabel: 'Single Turbo',
+    isTwinTurbo: true,
+    turboStyle: 'twin-recirc', // factory recirculating bypass valve: no atmospheric BOV sound
+    defaultPipe: 'oem-stainless', // factory triple-outlet system
+    maxBoostBar: 1.6, // Honda doesn't publish boost; ~1.5–1.6 bar peak is typical of logged stock cars
+    firingOrderLabel: '1-3-4-2',
+    harmonicOrders: [2, 4, 6],
+    spectrumMaxHz: 2000,
+    idleRpm: 750,
+    redlineRpm: 7000,
+    warnRpm: 6500,
+    shiftLightStartRpm: 5500, // Type R shift-up lights
+    shiftLightFlashRpm: 6800,
+    limiterCutRpm: 7000, // factory fuel cut at the redline
+    limiterResumeRpm: 6900,
+    limiter: { type: 'fuel-progressive', windowRpm: 100 },
+    maxDisplayRpm: 8000,
+    vehicleMassKg: 1430, // JDM kerb weight
+    dragAreaCdA: 0.6, // estimate: reproduces the 275 km/h top speed at 330 PS
+    rollingCoeff: 0.013,
+    wheelRadiusM: 0.321, // 265/30 R19
+    flywheelInertia: 0.12, // FL5 flywheel: 18% less inertia than the FK8's
+    drivetrainEfficiency: 0.9,
+    /** Flat-plane inline-4: firing order 1-3-4-2, one firing every 180° */
+    cylinders: [
+      { id: 1, bank: 'left', bankIndex: 0, firingAngle: 0 },
+      { id: 2, bank: 'left', bankIndex: 1, firingAngle: 540 },
+      { id: 3, bank: 'left', bankIndex: 2, firingAngle: 180 },
+      { id: 4, bank: 'left', bankIndex: 3, firingAngle: 360 },
+    ],
+    // 420 Nm plateau 2,600–4,000 RPM, 330 PS (357 Nm) at 6,500 RPM (Honda data). Below 2,000 RPM
+    // (unpublished) the values are the physics model's, where the turbo hasn't spooled yet.
+    torqueCurve: [
+      [750, 140],
+      [1000, 150],
+      [1500, 185],
+      [2000, 345],
+      [2600, 420],
+      [4000, 420],
+      [4500, 412],
+      [5000, 400],
+      [5500, 388],
+      [6000, 373],
+      [6500, 357],
+      [7000, 322],
+      [7300, 280],
+    ],
+    transmissions: {
+      // The Type R is manual-only; the 'dct' slot is the same gearbox with automatic rev-matching
+      dct: {
+        label: '6MT · Rev-Match',
+        shortLabel: 'Rev-Match',
+        gears: [3.625, 2.115, 1.529, 1.125, 0.911, 0.734],
+        finalDrive: 4.105,
+        upshiftCutMs: 120,
+        downshiftBlipMs: 150,
+      },
+      manual: {
+        label: '6-Speed Manual',
+        shortLabel: '6MT',
+        gears: [3.625, 2.115, 1.529, 1.125, 0.911, 0.734],
+        finalDrive: 4.105,
+        upshiftCutMs: 150,
+        downshiftBlipMs: 0,
+      },
+    },
+    audio: {
+      runnerDelays48k: [40, 42, 41, 43],
+      bankLeftLen48k: 132,
+      bankRightLen48k: 136,
+      tailpipeLen48k: 100,
+      pulseBaseWidth: 150,
+      pulseHarmonicBoost: 1.1,
+      intakeSweepBaseHz: 480,
+      intakeSweepTopHz: 1250,
+      intakeStage2StartRpm: 4000,
+      intakeGain: 0.6,
+      exhaustMidFormantBaseHz: 480,
+      exhaustHighFormantBaseHz: 1400,
+      starterCompressionsPerRev: 2,
+      eqLowGainDb: 4.5,
+      eqMidFreqHz: 700,
+      eqMidGainDb: 2.8,
+      eqHighFreqHz: 2500,
+      eqHighGainDb: 2.6,
+    },
+  },
 };
 
 export const ENGINE_LIST: readonly EngineProfile[] = [
@@ -655,6 +993,9 @@ export const ENGINE_LIST: readonly EngineProfile[] = [
   ENGINES['ferrari-12cilindri'],
   ENGINES['lambo-temerario'],
   ENGINES['supra-2jz'],
+  ENGINES['rx7-13b'],
+  ENGINES['lexus-lfa'],
+  ENGINES['honda-fl5'],
 ];
 
 export function sampleMaxTorqueNm(profile: EngineProfile, rpm: number): number {
@@ -672,6 +1013,13 @@ export function sampleMaxTorqueNm(profile: EngineProfile, rpm: number): number {
     }
   }
   return 0;
+}
+
+/** Ordinal label for an engine order (1st, 2nd, 3rd, 4th, …). */
+export function formatOrderLabel(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  return `${n}${n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'}`;
 }
 
 export function rpmToHorsepower(rpm: number, torqueNm: number): number {
