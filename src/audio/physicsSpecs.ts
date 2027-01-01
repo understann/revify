@@ -13,11 +13,12 @@ export interface PhysicsEngineSpec {
   compressionRatio: number;
   fluidSteps: number;
   fuelMaxEfficiency: number;
-  head: {
+  /** Poppet-valve head flow (piston engines; a rotary uses `rotary` port timing instead). */
+  head?: {
     intakeFlow: [number, number][];
     exhaustFlow: [number, number][];
   };
-  cam: {
+  cam?: {
     intakeDur50: number;
     exhaustDur50: number;
     intakeLiftThou: number;
@@ -61,15 +62,51 @@ export interface PhysicsEngineSpec {
     velocityDecay: number;
   };
   exhaustSystemCount: number;
-  cylinders: { tdcDeg: number; exhaust: number; headerLenIn: number; soundAttenuation: number }[];
+  /** Working chambers. tdcDeg: compression TDC in the 0..720° cycle (chamber phase for a rotary). */
+  cylinders: { tdcDeg: number; exhaust: number; headerLenIn: number; soundAttenuation: number; rotor?: number }[];
+  rotary?: RotarySpec;
+  /** Alternate the cylinder update order each fluid sub-step (removes order-dependent cylinder imbalance). */
+  symmetricFlow?: boolean;
   timing: [number, number][]; // [rpm, deg BTDC]
   /** hfGain/airNoise/jitter: engine-sim synth params; refLevelDb: measured WOT RMS after the IR (dB re int16 FS). */
-  synth: { hfGain: number; airNoise: number; jitter: number; refLevelDb: number };
+  synth: {
+    hfGain: number;
+    airNoise: number;
+    jitter: number;
+    refLevelDb: number;
+    /** Optional tone correction applied before the exhaust IR (biquads), e.g. fitted to a reference recording. */
+    eq?: { type: 'peak' | 'highshelf' | 'lowshelf'; freqHz: number; gainDb: number; q?: number }[];
+  };
   turbo: TurboSpec | null;
   /** Rev limiter (from the car profile): cut type, progressive window and hard-cut hysteresis. */
   limiter?: { type: 'fuel-progressive' | 'ignition-hard'; windowRpm: number; hysteresisRpm: number };
   /** Intake-mouth monopole (dQ/dt of airbox inflow). Ignored on turbo engines. */
   induction?: { gain: number; flowRefMolS: number; lowpassHz?: number; rushGain?: number };
+}
+
+/**
+ * Wankel rotary geometry and port timing. bore/stroke on the engine spec are a cylindrical
+ * equivalent of one working chamber (area × stroke = 3√3·R·e·b) used by the flame and
+ * heat-transfer models. Port events are in eccentric-shaft degrees (one stroke = 270°).
+ */
+export interface RotarySpec {
+  rotors: number;
+  generatingRadiusMm: number;
+  eccentricityMm: number;
+  widthMm: number;
+  /** Peripheral exhaust port: opens before power BDC, closes after overlap TDC. */
+  exhaust: {
+    openBbdc: number;
+    closeAtdc: number;
+    rampDeg: number;
+    flowCfm: number;
+    /** Open area from apex-seal kinematics over the trochoid (overrides the smoothstep rampDeg). */
+    apexSwept?: { widthToLength: number };
+  };
+  /** Side intake ports: open after overlap TDC, close after intake BDC. openRpm: secondary port valve. */
+  intake: { openAtdc: number; closeAbdc: number; rampDeg: number; flowCfm: number; openRpm?: number }[];
+  /** Chamber surface/volume relative to the cylindrical equivalent (rotary chambers are long and thin). */
+  heatTransferScale?: number;
 }
 
 /** Lumped turbocharger (turbine + shaft + Greitzer compressor/charge-pipe) — see the worklet. */
@@ -78,6 +115,8 @@ export interface TurboSpec {
   maxShaftRpm: number;
   maxBoostBar: number; // compressor pressure rise at peak Ψ and max shaft speed
   targetBoostBar: number; // wastegate set-point (gauge)
+  /** ECU boost map: [engine rpm, bar gauge] wastegate set-points (overrides targetBoostBar). */
+  boostTable?: [number, number][];
   chokeFlowKgS: number; // compressor flow scale at max speed
   inducerAreaM2: number;
   ductLengthM: number; // compressor duct (air inertia)
@@ -95,10 +134,21 @@ export interface TurboSpec {
   soundMix?: Partial<Record<'whine' | 'whoosh' | 'chuff' | 'thump' | 'hiss', number>>;
   /** null = no valve (compressor surges on lift). recirculating = OEM diverter back into the intake (quiet). */
   bov: { flowCfm: number; openBar: number; recirculating?: boolean } | null;
+  /** Sequential twin: secondary joins above switchRpm under load (flow/turbine/inertia × secondaryScale). */
+  sequential?: {
+    switchRpm: number;
+    hysteresisRpm?: number;
+    secondaryScale?: number;
+    valveTauS?: number;
+  };
 }
 
 type BaseSpec = Omit<PhysicsEngineSpec, 'cylinders' | 'exhaustSystemCount'> & {
   headerSpacingIn: number;
+  /** Per-position exhaust sound attenuation step along a bank (default 0.02; 0 = equal-length headers). */
+  soundAttenuationStep?: number;
+  /** Extra exhaust path (in) from the right bank to where the banks merge/radiate (bank-to-bank asymmetry). */
+  bankPathOffsetIn?: number;
   exhaustSystemFor: (bank: 'left' | 'right', bankIndex: number) => number;
   exhaustSystemCount: number;
 };
@@ -216,6 +266,55 @@ const BASE: Record<EngineId, BaseSpec> = {
       bov: { flowCfm: 350, openBar: 0.35, recirculating: true },
     },
   },
+  // Honda K20C1 (FL5 Civic Type R) — 1,996 cc inline-4, 86.0 × 85.9 mm, 9.8:1, direct injection,
+  // DOHC with dual VTC and exhaust-side VTEC, single mono-scroll turbo (Honda data). Rod length,
+  // port flow, cam timing and the boost map are estimates fitted on the physics dyno.
+  'honda-fl5': {
+    boreMm: 86,
+    strokeMm: 85.9,
+    rodMm: 139, // K20-family rod length (estimate for the C1)
+    compressionRatio: 9.8,
+    fluidSteps: 2,
+    fuelMaxEfficiency: 0.95,
+    head: {
+      intakeFlow: [[0, 0], [50, 52], [100, 98], [150, 143], [200, 184], [250, 217], [300, 242], [350, 259], [400, 269], [450, 274], [550, 277]],
+      exhaustFlow: [[0, 0], [50, 27.8], [100, 55.5], [150, 82.5], [200, 108], [250, 128.3], [300, 142.5], [350, 151.5], [400, 156], [500, 158.3]],
+    },
+    // Fitted with the boost map fixed at logged stock values (RMS err 3.1% over 2,000–7,000 RPM)
+    cam: { intakeDur50: 228, exhaustDur50: 208, intakeLiftThou: 433, exhaustLiftThou: 394, gamma: 0.8, intakeCentreDeg: 102, exhaustCentreDeg: 102, idleIntakeCentreDeg: 124, idleExhaustCentreDeg: 120 },
+    // Single drive-by-wire throttle into a compact plenum; long FWD charge piping lives in the turbo duct
+    intake: { plenumL: 2.5, plenumAreaCm2: 30, intakeFlowCfm: 800, runnerFlowCfm: 260, runnerLengthIn: 10, runnerAreaIn2: 2.2, headRunnerCc: 120, idlePlate: 0.9965, velocityDecay: 0.5 },
+    // Exhaust manifold cast into the head: very short primaries straight into the turbine
+    exhaustRunner: { areaIn2: 1.6, headRunnerCc: 45, primaryLengthIn: 8 },
+    exhaust: { lengthIn: 120, collectorDiaIn: 2.75, outletFlowCfm: 1000, primaryFlowCfm: 360, audioVolume: 0.2, velocityDecay: 1 },
+    headerSpacingIn: 0,
+    soundAttenuationStep: 0,
+    exhaustSystemCount: 1,
+    exhaustSystemFor: () => 0,
+    timing: [[0, 10], [1000, 10], [2000, 13], [3000, 15], [4000, 17], [5000, 20], [6000, 23], [7000, 25], [8000, 25]],
+    synth: { hfGain: 0.011, airNoise: 1.0, jitter: 0.25, refLevelDb: 133 },
+    turbo: {
+      inertia: 4e-5,
+      maxShaftRpm: 200000,
+      maxBoostBar: 3.0,
+      targetBoostBar: 1.6,
+      // ECU boost map: ~1.6 bar through the 420 Nm plateau, tapering to ~1.2 bar at the redline
+      // (typical of logged stock cars; Honda doesn't publish boost)
+      boostTable: [[0, 1.6], [2600, 1.6], [4000, 1.55], [5500, 1.4], [7000, 1.2]],
+      chokeFlowKgS: 0.45,
+      surgeW: 0.175,
+      inducerAreaM2: 0.0016,
+      ductLengthM: 1.0,
+      chargeVolumeL: 5,
+      compressorEfficiency: 0.75,
+      turbineEfficiency: 0.7,
+      turbineFlowCfm: 160,
+      wastegateFlowCfm: 360,
+      blades: 6,
+      soundGain: 1,
+      bov: { flowCfm: 220, openBar: 0.3, recirculating: true },
+    },
+  },
   // Toyota 2JZ-GTE — based directly on engine-sim's 03_2jz.mr (head flow, cam, runners, exhaust)
   'supra-2jz': {
     boreMm: 86,
@@ -260,6 +359,110 @@ const BASE: Record<EngineId, BaseSpec> = {
       bov: null,
     },
   },
+  // Mazda 13B-REW — twin-rotor Wankel, R 105 / e 15 / b 80 mm (2 × 654 cc), 9.0:1, sequential
+  // Hitachi HT-12 twin turbos. Port timing from the factory figures (eccentric-shaft degrees).
+  'rx7-13b': {
+    // Cylindrical equivalent of one working chamber: 100 mm × 83.35 mm = 654.6 cc. Its 50 mm flame
+    // radius approximates the twin-plug flame paths (182 mm rotor flank split by leading + trailing plugs)
+    boreMm: 100,
+    strokeMm: (3 * Math.sqrt(3) * 105 * 15 * 80) / (Math.PI * 50 * 50),
+    rodMm: 1000, // unused (sinusoidal chamber volume)
+    compressionRatio: 9.0,
+    fluidSteps: 2,
+    // Ports, turbos and timing fitted on the physics dyno with the smoothstep port (RMS err 9.6%). The
+    // apex-swept port lets blowdown reach the overlapping chamber, so mid-range torque now reads 10–17%
+    // low (RMS 12.5%); port flow was left unrefitted because that changed the sound more than the port shape.
+    fuelMaxEfficiency: 0.9, // rotary combustion efficiency (trailing-side quench)
+    rotary: {
+      rotors: 2,
+      generatingRadiusMm: 105,
+      eccentricityMm: 15,
+      widthMm: 80,
+      // Apex-swept peripheral port: open area from the apex seals crossing a port whose span is fixed by
+      // EO/EC (11° of trochoid, 33° shaft ramp). Port outline (stadium, 2:1) is an approximation.
+      exhaust: { openBbdc: 75, closeAtdc: 48, rampDeg: 45, flowCfm: 280, apexSwept: { widthToLength: 2 } },
+      intake: [
+        { openAtdc: 3, closeAbdc: 50, rampDeg: 55, flowCfm: 170 }, // primary
+        { openAtdc: 12, closeAbdc: 50, rampDeg: 55, flowCfm: 170, openRpm: 3800 }, // secondary (shutter valve)
+      ],
+      heatTransferScale: 1.6,
+    },
+    intake: { plenumL: 3.0, plenumAreaCm2: 40, intakeFlowCfm: 1000, runnerFlowCfm: 400, runnerLengthIn: 14, runnerAreaIn2: 2.6, headRunnerCc: 120, idlePlate: 0.9982, velocityDecay: 0.5 },
+    exhaustRunner: { areaIn2: 2.4, headRunnerCc: 90, primaryLengthIn: 10 },
+    exhaust: { lengthIn: 110, collectorDiaIn: 2.75, outletFlowCfm: 1000, primaryFlowCfm: 500, audioVolume: 0.2, velocityDecay: 1 },
+    headerSpacingIn: 0.5,
+    exhaustSystemCount: 1, // both rotors → sequential turbos → one downpipe
+    exhaustSystemFor: () => 0,
+    // Leading plug, eccentric-shaft degrees BTDC: retarded (ATDC) at idle, boost-retarded at high RPM (fitted, bounded 0–25°)
+    timing: [[0, -5], [1000, -5], [1500, 0], [3000, 21], [4500, 25], [6000, 18], [8000, 19], [9000, 19]],
+    synth: { hfGain: 0.012, airNoise: 1.0, jitter: 0.25, refLevelDb: 132.5 }, // measured at redline WOT
+    turbo: {
+      inertia: 3e-5, // small HT-12 primary
+      maxShaftRpm: 180000,
+      maxBoostBar: 1.8,
+      targetBoostBar: 0.77, // ≈ 0.7 bar (10 psi) at the plenum, tapering to ~0.4 bar at 8,000 RPM
+      chokeFlowKgS: 0.18, // primary alone; both turbos ×2
+      surgeW: 0.175,
+      inducerAreaM2: 0.0016,
+      ductLengthM: 0.6,
+      chargeVolumeL: 6,
+      compressorEfficiency: 0.72,
+      turbineEfficiency: 0.68,
+      turbineFlowCfm: 230,
+      wastegateFlowCfm: 400,
+      blades: 6,
+      soundGain: 1,
+      bov: { flowCfm: 250, openBar: 0.3, recirculating: true },
+      sequential: { switchRpm: 4500, hysteresisRpm: 500, secondaryScale: 2, valveTauS: 0.12 }, // switchRpm ← profile
+    },
+  },
+  // Lexus LFA 1LR-GUE — 4,805 cc 72° V10, 88.0 × 79.0 mm, 12.0:1, ten ITBs, dual VVT-i, titanium
+  // valves and rods, 9,000 RPM redline / 9,500 RPM max (Lexus data). Rod length is an estimate.
+  'lexus-lfa': {
+    boreMm: 88,
+    strokeMm: 79,
+    rodMm: 130,
+    compressionRatio: 12.0,
+    fluidSteps: 1,
+    symmetricFlow: true,
+    fuelMaxEfficiency: 0.891, // fitted (air-only intake, per-cylinder injection)
+    // Head flow, cams, runners and headers fitted on the physics dyno to Lexus's published curve (480 Nm
+    // @ 6,800, 560 PS @ 8,700): RMS 1.4 %, within ±2.6 % from 1,000 to 9,500 RPM; valve lifts aren't published
+    head: {
+      intakeFlow: [[0, 0], [50, 34.6], [100, 66.2], [150, 96.3], [200, 124.1], [250, 146.6], [300, 163.2], [350, 174.5], [400, 181.2], [450, 185], [550, 186.5]],
+      exhaustFlow: [[0, 0], [50, 38.8], [100, 77.5], [150, 117.4], [200, 152.8], [250, 181.3], [300, 201.8], [350, 213.2], [400, 220], [500, 223.4]],
+    },
+    cam: { intakeDur50: 261, exhaustDur50: 230, intakeLiftThou: 470, exhaustLiftThou: 430, gamma: 0.8, intakeCentreDeg: 110, exhaustCentreDeg: 106.5, idleIntakeCentreDeg: 128, idleExhaustCentreDeg: 124 },
+    // Ten individual throttle bodies; the 'plenum' is the airbox above them
+    intake: { plenumL: 9, plenumAreaCm2: 90, intakeFlowCfm: 1800, runnerFlowCfm: 380, runnerLengthIn: 7, runnerAreaIn2: 2.9, headRunnerCc: 120, idlePlate: 0.9989, velocityDecay: 0.5, itb: true },
+    // Equal-length 5-into-1 stainless manifolds per bank: every primary the same length
+    exhaustRunner: { areaIn2: 2.0, headRunnerCc: 50, primaryLengthIn: 22 },
+    exhaust: { lengthIn: 95, collectorDiaIn: 2.75, outletFlowCfm: 1500, primaryFlowCfm: 440, audioVolume: 0.2, velocityDecay: 1 },
+    headerSpacingIn: 0,
+    soundAttenuationStep: 0,
+    // Banks fire 72° apart, so their order-2.5 pulse trains cancel at the merge; ~8 mm of path
+    // difference reproduces the recordings' residual order 2.5 (−17…−24 dB at 6,200, −27 dB at idle)
+    bankPathOffsetIn: 0.33,
+    exhaustSystemCount: 2,
+    exhaustSystemFor: (bank) => (bank === 'left' ? 0 : 1),
+    timing: NA_TIMING,
+    synth: {
+      hfGain: 0.012,
+      airNoise: 1.0,
+      jitter: 0.25,
+      refLevelDb: 105, // measured 113 dB at redline WOT; set lower so a pull matches the other cars' loudness
+      // Factory-exhaust tone fitted to the two LFA reference recordings (idle + ~6,200 RPM orders 10/15):
+      // cancels the borrowed mild_exhaust IR's 120–200 Hz resonance and adds the steeper top-end
+      // roll-off the real silencer shows. Includes the recordings' microphone/room colouration.
+      eq: [
+        { type: 'peak', freqHz: 165, gainDb: -20, q: 1.77 },
+        { type: 'highshelf', freqHz: 750, gainDb: -18, q: 1 },
+      ],
+    },
+    // Exterior recordings: intake roar sits well below the exhaust (fitted with the tone above)
+    induction: { gain: 0.08, flowRefMolS: 18 }, // flowRef ≈ WOT inflow at 9,000 RPM
+    turbo: null,
+  },
 };
 
 export interface PhysicsPipeSpec {
@@ -301,19 +504,35 @@ export function variableTractLengthIn(id: EngineId, rpm: number): number | null 
 
 export function buildPhysicsSpec(profile: EngineProfile): PhysicsEngineSpec {
   // Deep copy so callers can tweak a spec without mutating the shared base tables
-  const { headerSpacingIn, exhaustSystemFor, ...shared } = BASE[profile.id];
+  const { headerSpacingIn, exhaustSystemFor, soundAttenuationStep = 0.02, bankPathOffsetIn = 0, ...shared } = BASE[profile.id];
   const base = structuredClone(shared);
+  if (base.turbo?.sequential && profile.sequentialTurboRpm) base.turbo.sequential.switchRpm = profile.sequentialTurboRpm;
+  if (base.rotary) {
+    // Three working chambers per rotor; a rotor fires one face per shaft revolution, so its faces are
+    // 360° of shaft (240° of chamber phase) apart. Rotors are phased 360°/rotors of shaft apart.
+    const rotors = base.rotary.rotors;
+    const chambers = [];
+    for (let r = 0; r < rotors; r++) {
+      for (let f = 0; f < 3; f++) {
+        chambers.push({ tdcDeg: (r * (360 / rotors) * (2 / 3) + f * 240) % 720, exhaust: exhaustSystemFor('left', r), headerLenIn: headerSpacingIn * (r + 1), soundAttenuation: 1 - 0.02 * r, rotor: r });
+      }
+    }
+    return { ...base, cylinders: chambers, limiter: limiterFor(profile) };
+  }
   // Header primaries get slightly different lengths per bank position (engine-sim `primary_length`)
   const cylinders = profile.cylinders.map((c) => ({
     tdcDeg: c.firingAngle,
     exhaust: exhaustSystemFor(c.bank, c.bankIndex),
-    headerLenIn: headerSpacingIn * (c.bankIndex + 1),
-    soundAttenuation: 1 - 0.02 * c.bankIndex,
+    headerLenIn: headerSpacingIn * (c.bankIndex + 1) + (c.bank === 'right' ? bankPathOffsetIn : 0),
+    soundAttenuation: 1 - soundAttenuationStep * c.bankIndex,
   }));
-  const limiter = {
+  return { ...base, cylinders, limiter: limiterFor(profile) };
+}
+
+function limiterFor(profile: EngineProfile): NonNullable<PhysicsEngineSpec['limiter']> {
+  return {
     type: profile.limiter.type,
     windowRpm: profile.limiter.windowRpm,
     hysteresisRpm: profile.limiterCutRpm - profile.limiterResumeRpm,
   };
-  return { ...base, cylinders, limiter };
 }

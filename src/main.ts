@@ -7,6 +7,7 @@ import {
   EngineProfile,
   ExhaustPipeId,
   TransmissionMode,
+  formatOrderLabel,
 } from './sim/specs';
 import { EngineDrivetrain } from './sim/drivetrain';
 import { MultiEngineAudio, SoundModel } from './audio/engineAudio';
@@ -48,9 +49,6 @@ function wireSegmentedControl<T extends string>(
 const fmtRpm = (rpm: number) => `${(Math.round(rpm / 10) * 10).toLocaleString()} RPM`;
 const fmtExactRpm = (rpm: number) => `${Math.round(rpm).toLocaleString()} RPM`;
 
-function formatOrderLabel(n: number): string {
-  return n === 3 ? '3rd' : `${n}th`;
-}
 
 function renderGarageAndSidebar(
   onSelectEngine: (id: EngineId) => void
@@ -394,11 +392,26 @@ function bootstrap(): void {
     audio.setVolume(parseFloat(volumeSlider.value));
   });
 
+  const clutchGroup = document.getElementById('clutch-group');
+  // Mouse clicks must not leave a button focused: a focused button swallows Space (clutch) and
+  // Enter. Cancelling mousedown skips the focus step but still fires the click; Tab focus still works.
+  document.addEventListener('mousedown', (e) => {
+    if (e.target instanceof Element && e.target.closest('button')) e.preventDefault();
+  });
   wireSegmentedControl<TransmissionMode>('transmission-toggle', (mode) => {
     if (!drivetrain.setTransmission(mode)) return false; // gearbox locked during a dyno run
     const isManual = mode === 'manual';
     pedalClutch?.classList.toggle('is-hidden', !isManual);
+    clutchGroup?.classList.toggle('is-hidden', !isManual);
   });
+
+  wireSegmentedControl<'auto' | 'pedal'>('clutch-toggle', (mode) => {
+    drivetrain.setAutoClutch(mode === 'auto');
+  });
+  const toggleAutoClutch = () => {
+    if (activeView !== 'cockpit' || drivetrain.transmission !== 'manual') return;
+    document.querySelector<HTMLButtonElement>('#clutch-toggle .seg-btn:not(.is-active)')?.click();
+  };
 
   wireSegmentedControl<'drive' | 'dyno'>('mode-toggle', (mode) => setDynoMode(mode === 'dyno'));
   dynoPullBtn?.addEventListener('click', startDynoPull);
@@ -433,6 +446,7 @@ function bootstrap(): void {
     },
     onToggleIgnition: toggleIgnition,
     onDynoPull: startDynoPull,
+    onToggleAutoClutch: toggleAutoClutch,
     onFirstInteraction: () => {
       if (activeView === 'cockpit') ensureAudioReady();
     },
@@ -504,7 +518,11 @@ function bootstrap(): void {
         }
 
         if (statusText) {
-          if (snap.lifecycle === 'off') {
+          if (snap.notice && !dynoMode) {
+            statusText.textContent = snap.notice;
+          } else if (snap.lifecycle === 'off' && snap.stalled) {
+            statusText.textContent = 'Stalled · Clutch in (Space) or Neutral (N), then R';
+          } else if (snap.lifecycle === 'off') {
             statusText.textContent = 'Ignition Off · Press R or Start Engine';
           } else if (snap.lifecycle === 'cranking') {
             statusText.textContent = `Starter Cranking · ${p.displacementLabel}`;
@@ -517,7 +535,9 @@ function bootstrap(): void {
           } else if (dynoMode) {
             statusText.textContent = `On Dyno · ${snap.gear === 0 ? 'Neutral' : `Gear ${snap.gear} locked`}`;
           } else {
-            const modeLabel = p.transmissions[snap.transmission].shortLabel;
+            const modeLabel =
+              p.transmissions[snap.transmission].shortLabel +
+              (snap.transmission === 'manual' ? (snap.autoClutch ? ' · Auto-clutch' : ' · Pedal clutch') : '');
             statusText.textContent = `Running · ${modeLabel} · ${snap.gear === 0 ? 'Neutral' : `Gear ${snap.gear}`}`;
           }
         }

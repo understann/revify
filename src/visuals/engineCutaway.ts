@@ -1,4 +1,4 @@
-import { EXHAUST_PIPES, EngineProfile, ExhaustPipeId } from '../sim/specs';
+import { EXHAUST_PIPES, EngineProfile, ExhaustPipeId, formatOrderLabel } from '../sim/specs';
 import { DrivetrainSnapshot } from '../sim/drivetrain';
 
 interface ExhaustPulseParticle {
@@ -181,32 +181,41 @@ export class MultiEngineVisualizer {
 
     const isV12 = p.layout === 'v12';
     const isV8 = p.layout === 'v8-hotv';
-    const isI6 = p.layout === 'inline6-turbo';
+    const isInline = p.layout === 'inline6-turbo' || p.layout === 'inline4-turbo';
 
-    if (isI6) {
-      this.renderInline6Turbo(ctx, w, h, snap, dt, pipeId, boostNorm);
+    if (isInline) {
+      this.renderInlineTurbo(ctx, w, h, snap, dt, pipeId, boostNorm);
+      return;
+    }
+    if (p.layout === 'rotary2') {
+      this.renderRotary(ctx, w, h, snap, pipeId, boostNorm, dt);
       return;
     }
 
-    const rows = isV12 ? 6 : isV8 ? 4 : 3;
+    // V10 shares the V12's compact sizing (5 rows per bank)
+    const isV10 = p.layout === 'v10';
+    const dense = isV12 || isV10;
+    const rows = isV12 ? 6 : isV10 ? 5 : isV8 ? 4 : 3;
     const cx = w * 0.5;
     const blockTop = h * 0.08;
-    const blockBottom = isV12 ? h * 0.72 : isV8 ? h * 0.69 : h * 0.66;
+    const blockBottom = dense ? h * 0.72 : isV8 ? h * 0.69 : h * 0.66;
     const blockH = blockBottom - blockTop;
     const rowSpacing = blockH / rows;
 
-    const crankR = Math.min(w * (isV12 ? 0.032 : isV8 ? 0.038 : 0.042), isV12 ? 16 : isV8 ? 19 : 22);
-    const rodLen = Math.min(w * (isV12 ? 0.13 : isV8 ? 0.138 : 0.145), isV12 ? 66 : isV8 ? 72 : 76);
-    const boreH = Math.min(rowSpacing * (isV12 ? 0.72 : isV8 ? 0.66 : 0.62), isV12 ? 27 : isV8 ? 36 : 46);
-    const pistonW = Math.min(w * (isV12 ? 0.036 : isV8 ? 0.041 : 0.045), isV12 ? 19 : isV8 ? 22 : 24);
+    const crankR = Math.min(w * (dense ? 0.032 : isV8 ? 0.038 : 0.042), dense ? 16 : isV8 ? 19 : 22);
+    const rodLen = Math.min(w * (dense ? 0.13 : isV8 ? 0.138 : 0.145), dense ? 66 : isV8 ? 72 : 76);
+    const boreH = Math.min(rowSpacing * (dense ? 0.72 : isV8 ? 0.66 : 0.62), dense ? 27 : isV8 ? 36 : 46);
+    const pistonW = Math.min(w * (dense ? 0.036 : isV8 ? 0.041 : 0.045), dense ? 19 : isV8 ? 22 : 24);
     const cylOuterDist = crankR + rodLen + pistonW * 0.85;
     const cylInnerDist = crankR * 1.45;
 
     // Central crankcase / Hot-V valley
     const caseW = crankR * (isV8 ? 3.5 : 3.1);
-    ctx.fillStyle = isV12 ? '#1A1619' : isV8 ? '#151A16' : '#171A21';
+    ctx.fillStyle = isV12 ? '#1A1619' : isV10 ? '#14181F' : isV8 ? '#151A16' : '#171A21';
     ctx.strokeStyle = isV12
       ? 'rgba(220, 20, 60, 0.28)'
+      : isV10
+      ? 'rgba(96, 165, 250, 0.28)'
       : isV8
       ? 'rgba(163, 230, 53, 0.26)'
       : 'rgba(255, 255, 255, 0.12)';
@@ -218,7 +227,7 @@ export class MultiEngineVisualizer {
 
     // Central crankshaft main spine
     ctx.strokeStyle = '#4B5263';
-    ctx.lineWidth = isV12 ? 5.5 : 6.5;
+    ctx.lineWidth = dense ? 5.5 : 6.5;
     ctx.beginPath();
     ctx.moveTo(cx, blockTop - 3);
     ctx.lineTo(cx, blockBottom + 3);
@@ -230,26 +239,22 @@ export class MultiEngineVisualizer {
     ctx.fillStyle = '#8D939E';
     ctx.textAlign = 'left';
     ctx.fillText(
-      isV12
-        ? compact ? 'BANK 1 (1–6)' : 'BANK 1 · CYL 1–6'
-        : isV8
-        ? compact ? 'BANK 1 (1–4)' : 'BANK 1 · CYL 1–4'
+      dense || isV8
+        ? compact ? `BANK 1 (1–${rows})` : `BANK 1 · CYL 1–${rows}`
         : 'BANK 1 · CYL 1-2-3',
       12,
       blockTop - 10
     );
-    if (isV12 || isV8) {
+    if (dense || isV8) {
       ctx.textAlign = 'center';
       ctx.fillStyle = p.accentColor;
-      ctx.fillText(isV12 ? '65° V12' : compact ? 'HOT-V V8' : '90° HOT-V TWIN-TURBO', cx, blockTop - 10);
+      ctx.fillText(isV12 ? '65° V12' : isV10 ? '72° V10' : compact ? 'HOT-V V8' : '90° HOT-V TWIN-TURBO', cx, blockTop - 10);
       ctx.fillStyle = '#8D939E';
     }
     ctx.textAlign = 'right';
     ctx.fillText(
-      isV12
-        ? compact ? 'BANK 2 (7–12)' : 'BANK 2 · CYL 7–12'
-        : isV8
-        ? compact ? 'BANK 2 (5–8)' : 'BANK 2 · CYL 5–8'
+      dense || isV8
+        ? compact ? `BANK 2 (${rows + 1}–${2 * rows})` : `BANK 2 · CYL ${rows + 1}–${2 * rows}`
         : 'BANK 2 · CYL 4-5-6',
       w - 12,
       blockTop - 10
@@ -269,7 +274,7 @@ export class MultiEngineVisualizer {
       if (localDeg < 0) localDeg += 720;
 
       if ((isRunning || isCranking) && this.prevCylLocalDeg[i] < 140 && localDeg >= 140) {
-        if (!snap.sparkCut && this.exhaustParticles.length < (isV12 ? 72 : 54)) {
+        if (!snap.sparkCut && this.exhaustParticles.length < (dense ? 72 : 54)) {
           this.exhaustParticles.push({
             bank: cyl.bank,
             progress: 0,
@@ -286,7 +291,7 @@ export class MultiEngineVisualizer {
       const cosT = Math.cos(thetaRad);
 
       const pinX = cx + dir * crankR * cosT;
-      const pinY = rowY + crankR * sinT * (isV12 ? 0.34 : 0.40);
+      const pinY = rowY + crankR * sinT * (dense ? 0.34 : 0.40);
       const pistonDist =
         crankR * cosT + rodLen * Math.sqrt(Math.max(0.01, 1 - rOverL * rOverL * sinT * sinT));
       const pistonX = cx + dir * pistonDist;
@@ -321,7 +326,7 @@ export class MultiEngineVisualizer {
 
       ctx.fillStyle = '#0D0F14';
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-      ctx.lineWidth = isV12 ? 1.2 : 1.4;
+      ctx.lineWidth = dense ? 1.2 : 1.4;
       ctx.beginPath();
       ctx.roundRect(sleeveLeft, rowY - boreH * 0.5, sleeveW, boreH, 3);
       ctx.fill();
@@ -335,14 +340,14 @@ export class MultiEngineVisualizer {
 
       const sparkX = headX - dir * 3;
       ctx.beginPath();
-      ctx.arc(sparkX, rowY, isV12 ? 2 : 2.4, 0, Math.PI * 2);
+      ctx.arc(sparkX, rowY, dense ? 2 : 2.4, 0, Math.PI * 2);
       ctx.fillStyle = sparkFlash > 0.1 ? '#FFFFFF' : '#525866';
       ctx.fill();
 
       if (sparkFlash > 0.08) {
         ctx.save();
         ctx.beginPath();
-        ctx.arc(sparkX - dir * 3, rowY, (isV12 ? 8 : 9.5) * sparkFlash, 0, Math.PI * 2);
+        ctx.arc(sparkX - dir * 3, rowY, (dense ? 8 : 9.5) * sparkFlash, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(255, 245, 190, ${(sparkFlash * 0.85).toFixed(2)})`;
         ctx.shadowColor = p.accentColor;
         ctx.shadowBlur = 12;
@@ -350,8 +355,8 @@ export class MultiEngineVisualizer {
         ctx.restore();
       }
 
-      ctx.strokeStyle = isV12 ? '#B2BAC6' : '#9BA3B0';
-      ctx.lineWidth = isV12 ? 3.2 : 3.8;
+      ctx.strokeStyle = dense ? '#B2BAC6' : '#9BA3B0';
+      ctx.lineWidth = dense ? 3.2 : 3.8;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(pinX, pinY);
@@ -359,7 +364,7 @@ export class MultiEngineVisualizer {
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(pinX, pinY, isV12 ? 3.4 : 4.2, 0, Math.PI * 2);
+      ctx.arc(pinX, pinY, dense ? 3.4 : 4.2, 0, Math.PI * 2);
       ctx.fillStyle = p.accentColor;
       ctx.fill();
 
@@ -372,12 +377,12 @@ export class MultiEngineVisualizer {
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(pistonX, rowY, isV12 ? 2.2 : 2.8, 0, Math.PI * 2);
+      ctx.arc(pistonX, rowY, dense ? 2.2 : 2.8, 0, Math.PI * 2);
       ctx.fillStyle = '#2B303B';
       ctx.fill();
 
-      const numX = headX + dir * (isV12 ? 15 : 16);
-      ctx.font = `700 ${isV12 ? 10.5 : 11.5}px "Barlow", sans-serif`;
+      const numX = headX + dir * (dense ? 15 : 16);
+      ctx.font = `700 ${dense ? 10.5 : 11.5}px "Barlow", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = sparkFlash > 0.15 ? p.accentColor : '#8D939E';
@@ -395,7 +400,7 @@ export class MultiEngineVisualizer {
 
     // Exhaust Headers & Collector
     const headerYStart = blockBottom + 8;
-    const xPipeY = isV12 ? h * 0.87 : h * 0.84;
+    const xPipeY = dense ? h * 0.87 : h * 0.84;
     const tailY = h * 0.96;
     const leftPipeX = cx - cylOuterDist * 0.58;
     const rightPipeX = cx + cylOuterDist * 0.58;
@@ -416,7 +421,7 @@ export class MultiEngineVisualizer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = pipeStroke;
-    ctx.lineWidth = isV12 ? 5.2 : 6;
+    ctx.lineWidth = dense ? 5.2 : 6;
 
     if (pipeId === 'hpipe-touring') {
       // H-Pipe visual geometry: two parallel bank pipes joined by a horizontal balance bridge
@@ -504,7 +509,8 @@ export class MultiEngineVisualizer {
     }
   }
 
-  private renderInline6Turbo(
+  /** Inline single-turbo engines (2JZ inline-6, K20C1 inline-4): one row per cylinder. */
+  private renderInlineTurbo(
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
@@ -517,11 +523,15 @@ export class MultiEngineVisualizer {
     const pipe = EXHAUST_PIPES[pipeId];
     const compact = w < 420;
 
+    const n = p.cylinders.length;
+    const isI6 = n === 6;
     const crankX = w * 0.42;
     const blockTop = h * 0.09;
-    const blockBottom = h * 0.84;
+    const blockBottom = h * (isI6 ? 0.84 : 0.74);
     const blockH = blockBottom - blockTop;
-    const rowSpacing = blockH / 6;
+    const rowSpacing = blockH / n;
+    const accent = p.accentColor;
+    const accentRgb = [1, 3, 5].map((k) => parseInt(accent.slice(k, k + 2), 16)).join(', ');
 
     const crankR = Math.min(w * 0.032, 16);
     const rodLen = Math.min(w * 0.135, 68);
@@ -534,7 +544,7 @@ export class MultiEngineVisualizer {
     // Inline-6 cast-iron block crankcase
     const caseW = crankR * 2.9;
     ctx.fillStyle = '#191614';
-    ctx.strokeStyle = 'rgba(255, 106, 0, 0.30)';
+    ctx.strokeStyle = `rgba(${accentRgb}, 0.30)`;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(crankX - caseW * 0.5, blockTop - 8, caseW, blockH + 16, 10);
@@ -553,11 +563,21 @@ export class MultiEngineVisualizer {
     ctx.font = `600 ${compact ? 10 : 11}px "Inter", sans-serif`;
     ctx.fillStyle = '#8D939E';
     ctx.textAlign = 'left';
-    ctx.fillText(compact ? 'INLINE-6 (1–6)' : '2JZ-GTE INLINE-6 · CYL 1–6', 12, blockTop - 11);
+    ctx.fillText(
+      compact ? `INLINE-${n} (1–${n})` : isI6 ? '2JZ-GTE INLINE-6 · CYL 1–6' : `${p.tachBadge} INLINE-${n} · CYL 1–${n}`,
+      12,
+      blockTop - 11
+    );
     ctx.textAlign = 'right';
     ctx.fillStyle = this.surgeFlash > 0.1 ? '#FF6A00' : '#8D939E';
     ctx.fillText(
-      this.surgeFlash > 0.1 ? 'STUTUTU · COMPRESSOR SURGE' : 'BIG SINGLE TURBO · NO BOV',
+      this.surgeFlash > 0.1
+        ? 'STUTUTU · COMPRESSOR SURGE'
+        : p.turboStyle === 'single-surge'
+        ? 'BIG SINGLE TURBO · NO BOV'
+        : compact
+        ? 'SINGLE TURBO'
+        : 'SINGLE TURBO · RECIRC VALVE',
       w - 12,
       blockTop - 11
     );
@@ -571,7 +591,7 @@ export class MultiEngineVisualizer {
     const manifoldStroke = `rgba(${Math.round(145 + heatGlow * 110)}, ${Math.round(125 - heatGlow * 20)}, ${Math.round(110 - heatGlow * 80)}, 0.72)`;
     ctx.strokeStyle = manifoldStroke;
     ctx.lineWidth = 3.2;
-    for (let r = 0; r < 6; r++) {
+    for (let r = 0; r < n; r++) {
       const rowY = blockTop + rowSpacing * (r + 0.5);
       ctx.beginPath();
       ctx.moveTo(crankX + caseW * 0.5, rowY);
@@ -596,7 +616,7 @@ export class MultiEngineVisualizer {
       turboR,
       this.turboSpinRad * (this.surgeFlash > 0.15 ? -0.5 : 1),
       Math.max(boostNorm, this.surgeFlash),
-      '#FF6A00'
+      accent
     );
 
     // Boost / Surge ring pulse around turbo on STUTUTU
@@ -710,7 +730,7 @@ export class MultiEngineVisualizer {
 
       ctx.beginPath();
       ctx.arc(pinX, pinY, 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = '#FF6A00';
+      ctx.fillStyle = accent;
       ctx.fill();
 
       ctx.fillStyle = '#D2D7DF';
@@ -750,7 +770,247 @@ export class MultiEngineVisualizer {
     ctx.font = '600 10.5px "Inter", sans-serif';
     ctx.fillStyle = '#8D939E';
     ctx.textAlign = 'left';
-    ctx.fillText(`6-INTO-1 BIG TURBO · ${pipe.shortName}`, 12, h - 8);
+    ctx.fillText(isI6 ? `6-INTO-1 BIG TURBO · ${pipe.shortName}` : `${n}-INTO-1 TURBO · ${pipe.shortName}`, 12, h - 8);
+  }
+
+  /**
+   * Twin-rotor Wankel cutaway. Each rotor's apexes trace the epitrochoid
+   *   x = e·cos 3α + R·cos α,  y = e·sin 3α + R·sin α,
+   * with the rotor centre orbiting the eccentric shaft (radius e) and the rotor turning at ⅓ shaft
+   * speed. A face's flank-midpoint direction β sets its stroke: chamber phase = 2·(β − 90°).
+   */
+  private renderRotary(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    snap: DrivetrainSnapshot,
+    pipeId: ExhaustPipeId,
+    boostNorm: number,
+    dt: number
+  ): void {
+    const p = snap.profile;
+    const pipe = EXHAUST_PIPES[pipeId];
+    const compact = w < 420;
+    const rotors = p.rotors ?? 2;
+    const isRunning = snap.lifecycle === 'running';
+    const isActive = isRunning || snap.lifecycle === 'cranking';
+
+    const R = Math.min(w / (rotors * 2.9), h * 0.27);
+    const e = R * (15 / 105);
+    const cy = h * 0.4;
+    const turboY = h * 0.84;
+    const exitY = h - 4;
+
+    ctx.font = `600 ${compact ? 10 : 11}px "Inter", sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#8D939E';
+    ctx.fillText(compact ? '13B TWIN-ROTOR' : '13B-REW TWIN-ROTOR · 2 × 654 cc', 12, 16);
+    const switchRpm = p.sequentialTurboRpm ?? Infinity;
+    const twin = isRunning && snap.rpm >= switchRpm && snap.effectiveThrottle > 0.6;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = twin ? p.accentColor : '#8D939E';
+    ctx.fillText(twin ? 'SEQUENTIAL · TWIN TURBO' : 'SEQUENTIAL · PRIMARY ONLY', w - 12, 16);
+
+    // Flank bulge (Bézier control radius): flank crown at 0.7·R, just inside the housing waist at TDC
+    const FLANK = 0.9;
+    const pt = (cx: number, a: number) => ({
+      x: cx + e * Math.cos(3 * a) + R * Math.cos(a),
+      y: cy - (e * Math.sin(3 * a) + R * Math.sin(a)), // math y-up → canvas
+    });
+    const heat = snap.exhaustHeat * Math.min(1, pipe.exhaustBright * 0.65);
+    const manifold = `rgba(${Math.round(145 + heat * 110)}, ${Math.round(125 - heat * 20)}, ${Math.round(110 - heat * 80)}, 0.72)`;
+    const primaryX = w * 0.5 - R * 0.75;
+    const secondaryX = w * 0.5 + R * 0.75;
+
+    for (let r = 0; r < rotors; r++) {
+      const cx = w * (r + 0.5) / rotors;
+      // Shaft angle for this rotor (rotor 2 is phased 180°); +90° so rotor 1 fires at crank 0°
+      const theta = ((this.visualCrankDeg + r * (360 / rotors) + 90) * Math.PI) / 180;
+
+      // Exhaust runner (peripheral port, bottom-left) → primary turbo
+      ctx.strokeStyle = manifold;
+      ctx.lineWidth = 3.2;
+      const port = pt(cx, (215 * Math.PI) / 180);
+      ctx.beginPath();
+      ctx.moveTo(port.x, port.y);
+      ctx.quadraticCurveTo(port.x - R * 0.1, turboY - R * 0.2, primaryX, turboY);
+      ctx.stroke();
+
+      // Housing (trochoid surface)
+      ctx.beginPath();
+      for (let k = 0; k <= 96; k++) {
+        const q = pt(cx, (k / 96) * Math.PI * 2);
+        if (k === 0) ctx.moveTo(q.x, q.y);
+        else ctx.lineTo(q.x, q.y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#0D0F14';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Ports: side intake (bottom-right, drawn as a window) and peripheral exhaust (bottom-left)
+      const intake = pt(cx, (305 * Math.PI) / 180);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.fillRect(intake.x - R * 0.12, intake.y - R * 0.2, R * 0.12, R * 0.12);
+      ctx.fillStyle = 'rgba(225, 38, 28, 0.6)';
+      ctx.fillRect(port.x - 3, port.y - 3, 6, 6);
+
+      // Rotor centre orbits the shaft; apexes at ⅓ shaft angle
+      const rc = { x: cx + e * Math.cos(theta), y: cy - e * Math.sin(theta) };
+      const apexAngle = (i: number) => theta / 3 + (i * 2 * Math.PI) / 3;
+      let sparkFlash = 0;
+      for (let i = 0; i < 3; i++) {
+        const a0 = apexAngle(i);
+        const a1 = apexAngle(i + 1);
+        const mid = a0 + Math.PI / 3;
+        // Chamber phase of this face (0 = compression TDC at the plugs)
+        let phase = 2 * ((mid * 180) / Math.PI - 90);
+        phase = ((phase % 720) + 720) % 720;
+        let color = 'rgba(255,255,255,0.03)';
+        if (isActive) {
+          if (phase < 180) {
+            const burn = Math.max(0, 1 - phase / 165);
+            const intensity = snap.sparkCut ? 0.12 : (0.35 + snap.effectiveThrottle * 0.65) * burn;
+            color = `rgba(255, ${Math.round(110 + burn * 125)}, 28, ${(0.18 + intensity * 0.72).toFixed(2)})`;
+            if (phase < 30 && !snap.sparkCut) sparkFlash = Math.max(sparkFlash, 1 - phase / 30);
+          } else if (phase < 360) {
+            color = `rgba(225, 38, 28, ${(0.1 + Math.sin(((phase - 180) / 180) * Math.PI) * 0.36).toFixed(2)})`;
+          } else if (phase < 540) {
+            color = `rgba(56, 189, 248, ${(0.1 + Math.sin(((phase - 360) / 180) * Math.PI) * (0.24 + snap.effectiveThrottle * 0.3)).toFixed(2)})`;
+          } else {
+            color = `rgba(245, 196, 0, ${(0.08 + ((phase - 540) / 180) * 0.34).toFixed(2)})`;
+          }
+          // Peripheral exhaust port opens (≈130° of chamber phase): pulse into the manifold
+          const key = r * 3 + i;
+          if (isRunning && this.prevCylLocalDeg[key] < 130 && phase >= 130 && !snap.sparkCut && this.exhaustParticles.length < 40) {
+            this.exhaustParticles.push({ bank: r === 0 ? 'left' : 'right', progress: 0, intensity: 0.4 + Math.max(0, snap.load) * 0.6, isPop: false });
+          }
+          this.prevCylLocalDeg[key] = phase;
+        }
+        // Working chamber: housing arc between the apexes, back along the rotor flank
+        ctx.beginPath();
+        for (let k = 0; k <= 24; k++) {
+          const q = pt(cx, a0 + ((a1 - a0) * k) / 24);
+          if (k === 0) ctx.moveTo(q.x, q.y);
+          else ctx.lineTo(q.x, q.y);
+        }
+        const ctrl = { x: rc.x + R * FLANK * Math.cos(mid), y: rc.y - R * FLANK * Math.sin(mid) };
+        const A0 = { x: rc.x + R * Math.cos(a0), y: rc.y - R * Math.sin(a0) };
+        ctx.quadraticCurveTo(ctrl.x, ctrl.y, A0.x, A0.y);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+
+      // Rotor body (three convex flanks)
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const a0 = apexAngle(i);
+        const a1 = apexAngle(i + 1);
+        const mid = a0 + Math.PI / 3;
+        const A0 = { x: rc.x + R * Math.cos(a0), y: rc.y - R * Math.sin(a0) };
+        const A1 = { x: rc.x + R * Math.cos(a1), y: rc.y - R * Math.sin(a1) };
+        if (i === 0) ctx.moveTo(A0.x, A0.y);
+        ctx.quadraticCurveTo(rc.x + R * FLANK * Math.cos(mid), rc.y - R * FLANK * Math.sin(mid), A1.x, A1.y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#C9CED6';
+      ctx.fill();
+      ctx.strokeStyle = '#1E222B';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Apex seals
+      ctx.fillStyle = p.accentColor;
+      for (let i = 0; i < 3; i++) {
+        const a = apexAngle(i);
+        ctx.beginPath();
+        ctx.arc(rc.x + R * Math.cos(a), rc.y - R * Math.sin(a), 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Rotor internal gear, stationary gear and eccentric shaft
+      ctx.strokeStyle = '#6B7280';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(rc.x, rc.y, R * 0.34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 0.22, 0, Math.PI * 2);
+      ctx.fillStyle = '#3A3F4B';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(rc.x, rc.y, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = p.accentColor;
+      ctx.fill();
+
+      // Leading + trailing spark plugs at the top (minor-axis) waist
+      for (const dx of [-R * 0.16, R * 0.16]) {
+        const plugX = cx + dx;
+        const plugY = cy - (R - e) - 4;
+        ctx.beginPath();
+        ctx.arc(plugX, plugY, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = sparkFlash > 0.1 ? '#FFFFFF' : '#525866';
+        ctx.fill();
+        if (sparkFlash > 0.08) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(plugX, plugY + 4, 8 * sparkFlash, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 245, 190, ${(sparkFlash * 0.85).toFixed(2)})`;
+          ctx.shadowColor = '#FF6A00';
+          ctx.shadowBlur = 12;
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.font = '700 11px "Barlow", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = sparkFlash > 0.15 ? p.accentColor : '#8D939E';
+      ctx.fillText(`ROTOR ${r + 1}`, cx, cy + R - e + 16);
+    }
+
+    // Sequential turbos: the primary always spins; the secondary is pre-spun and joins under load
+    const turboR = Math.min(24, w * 0.05);
+    ctx.strokeStyle = manifold;
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(primaryX, turboY);
+    ctx.lineTo(secondaryX, turboY);
+    ctx.moveTo(w * 0.5, turboY);
+    ctx.lineTo(w * 0.5, exitY);
+    ctx.stroke();
+    this.drawTurboImpeller(ctx, primaryX, turboY, turboR, this.turboSpinRad, boostNorm, p.accentColor);
+    this.drawTurboImpeller(ctx, secondaryX, turboY, turboR, twin ? this.turboSpinRad * 0.97 : this.turboSpinRad * 0.25, twin ? boostNorm : 0, p.accentColor);
+    ctx.font = `600 ${compact ? 9 : 10}px "Inter", sans-serif`;
+    ctx.fillStyle = '#8D939E';
+    ctx.textAlign = 'center';
+    ctx.fillText('PRIMARY', primaryX, turboY - turboR - 6);
+    ctx.fillStyle = twin ? p.accentColor : '#8D939E';
+    ctx.fillText('SECONDARY', secondaryX, turboY - turboR - 6);
+
+    // Exhaust pulses down the downpipe
+    const pulseSpeed = 1.8 + (snap.rpm / p.redlineRpm) * 4.2;
+    for (let idx = this.exhaustParticles.length - 1; idx >= 0; idx--) {
+      const pt2 = this.exhaustParticles[idx];
+      pt2.progress += dt * pulseSpeed;
+      if (pt2.progress >= 1) {
+        this.exhaustParticles.splice(idx, 1);
+        continue;
+      }
+      const py = turboY + (exitY - turboY) * pt2.progress;
+      ctx.beginPath();
+      ctx.arc(w * 0.5, py, pt2.isPop ? 5.2 : 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = pt2.isPop
+        ? `rgba(255, 220, 90, ${(1 - pt2.progress).toFixed(2)})`
+        : `rgba(242, 194, 48, ${((1 - pt2.progress) * pt2.intensity * 0.9).toFixed(2)})`;
+      ctx.fill();
+    }
+
+    ctx.font = '600 10.5px "Inter", sans-serif';
+    ctx.fillStyle = '#8D939E';
+    ctx.textAlign = 'left';
+    ctx.fillText(compact ? pipe.shortName.split(' ')[0] : `PERIPHERAL EXHAUST PORTS · ${pipe.shortName}`, 12, h - 8);
   }
 
   public renderSpectrum(
@@ -799,7 +1059,7 @@ export class MultiEngineVisualizer {
 
     if (rpm > 150) {
       const [o1, o2, o3] = profile.harmonicOrders;
-      const fmt = (n: number) => (n === 3 ? '3rd' : `${n}th`);
+      const fmt = formatOrderLabel;
       const orders = [
         { label: fmt(o1), mult: o1, color: profile.accentColor },
         { label: fmt(o2), mult: o2, color: '#38BDF8' },

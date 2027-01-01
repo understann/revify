@@ -543,6 +543,8 @@ class Turbocharger {
     this.omegaMax = (t.maxShaftRpm * 2 * PI) / 60;
     this.maxBoostPa = t.maxBoostBar * 1e5;
     this.targetBoostPa = t.targetBoostBar * 1e5;
+    // Optional ECU boost map: [rpm, bar] set-points replace the fixed wastegate target
+    this.boostTable = t.boostTable || null;
     this.mdotMax = t.chokeFlowKgS;
     this.ductAL = t.inducerAreaM2 / t.ductLengthM;
     this.etaC = t.compressorEfficiency;
@@ -571,6 +573,22 @@ class Turbocharger {
     this.wgBandPa = t.wastegateBandBar !== undefined ? t.wastegateBandBar * 1e5 : 0.3e5;
     this.wgTau = t.wastegateTau ?? 0.01;
     this.turbineWork = 0; // turbine work this step (J)
+    // Sequential twin turbo (e.g. Mazda 13B-REW): the primary runs alone at low RPM; above the
+    // switch RPM under load the exhaust and charge control valves open and the (pre-spun) secondary
+    // joins. Lumped as one unit whose flow capacity, turbine nozzle, duct and inertia scale up.
+    const sq = t.sequential;
+    this.sequential = sq
+      ? {
+          switchRpm: sq.switchRpm,
+          hysteresisRpm: sq.hysteresisRpm ?? 500,
+          scale: sq.secondaryScale ?? 2,
+          tau: sq.valveTauS ?? 0.12,
+        }
+      : null;
+    this.seq = 0; // 0 = primary only, 1 = both turbos
+    this.base = { mdotMax: this.mdotMax, turbineK: this.turbineK, J: this.J, ductAL: this.ductAL };
+    this.engineRpm = 0;
+    this.load = 0;
     // audio state
     // whine −3 dB vs. the first calibration (0.1) to soften the high-RPM whistle
     this.gains = { whine: 0.0708, whoosh: 0.18, chuff: 1.6, thump: 0.35, hiss: 0.25, ...(t.soundMix || {}) };
@@ -642,6 +660,18 @@ class Turbocharger {
   update(dt, plenumPressure) {
     const ch = this.charge;
     const pCharge = ch.pressure();
+    const sq = this.sequential;
+    if (sq) {
+      const on = this.engineRpm >= sq.switchRpm && this.load > 0.6;
+      const off = this.engineRpm < sq.switchRpm - sq.hysteresisRpm || this.load < 0.3;
+      const target = on ? 1 : off ? 0 : this.seq >= 0.5 ? 1 : 0;
+      this.seq += (target - this.seq) * Math.min(1, dt / sq.tau);
+      const s = 1 + (sq.scale - 1) * this.seq;
+      this.mdotMax = this.base.mdotMax * s;
+      this.turbineK = this.base.turbineK * s;
+      this.J = this.base.J * s;
+      this.ductAL = this.base.ductAL * s;
+    }
     const sp = this.omega / this.omegaMax;
 
     // Greitzer duct momentum: d(ṁ)/dt = (A/L)·(ΔP_c(ṁ) − (P_charge − P_atm))
@@ -675,6 +705,7 @@ class Turbocharger {
     if (this.omega > 1.08 * this.omegaMax) this.omega = 1.08 * this.omegaMax;
 
     // Wastegate actuator: opening follows boost error within a spring band; first-order response
+    if (this.boostTable) this.targetBoostPa = sampleTable(this.boostTable, this.engineRpm) * 1e5;
     const wgTarget = clamp01((pCharge - ATM - (this.targetBoostPa - this.wgCrackPa)) / this.wgBandPa);
     this.wastegate += (wgTarget - this.wastegate) * Math.min(1, dt / this.wgTau);
 
@@ -798,18 +829,22 @@ class EngineModel {
     const displacement = this.boreArea * stroke;
     this.chamberVolume = displacement / (spec.compressionRatio - 1);
 
-    // Head flow (CFM @ 28" H2O vs lift in thou) → k tables in metres
-    this.intakeFlow = spec.head.intakeFlow.map(([l, cfm]) => [l * THOU, k28inH2O(cfm)]);
-    this.exhaustFlow = spec.head.exhaustFlow.map(([l, cfm]) => [l * THOU, k28inH2O(cfm)]);
-    this.intakeLobe = makeLobe(spec.cam.intakeDur50, spec.cam.intakeLiftThou, spec.cam.gamma);
-    this.exhaustLobe = makeLobe(spec.cam.exhaustDur50, spec.cam.exhaustLiftThou, spec.cam.gamma);
-    const rad = (d) => (d * PI) / 180;
-    // Lobe centres (crank radians from overlap TDC). With cam phasing (VVT) they move from the
-    // low-overlap idle position toward the performance position with RPM and load.
-    this.intakeCentrePerf = rad(spec.cam.intakeCentreDeg);
-    this.exhaustCentrePerf = rad(spec.cam.exhaustCentreDeg);
-    this.intakeCentreIdle = rad(spec.cam.idleIntakeCentreDeg ?? spec.cam.intakeCentreDeg);
-    this.exhaustCentreIdle = rad(spec.cam.idleExhaustCentreDeg ?? spec.cam.exhaustCentreDeg);
+    // Head flow (CFM @ 28" H2O vs lift in thou) → k tables in metres (piston engines only)
+    if (spec.head && spec.cam) {
+      this.intakeFlow = spec.head.intakeFlow.map(([l, cfm]) => [l * THOU, k28inH2O(cfm)]);
+      this.exhaustFlow = spec.head.exhaustFlow.map(([l, cfm]) => [l * THOU, k28inH2O(cfm)]);
+      this.intakeLobe = makeLobe(spec.cam.intakeDur50, spec.cam.intakeLiftThou, spec.cam.gamma);
+      this.exhaustLobe = makeLobe(spec.cam.exhaustDur50, spec.cam.exhaustLiftThou, spec.cam.gamma);
+      const rad = (d) => (d * PI) / 180;
+      // Lobe centres (crank radians from overlap TDC). With cam phasing (VVT) they move from the
+      // low-overlap idle position toward the performance position with RPM and load.
+      this.intakeCentrePerf = rad(spec.cam.intakeCentreDeg);
+      this.exhaustCentrePerf = rad(spec.cam.exhaustCentreDeg);
+      this.intakeCentreIdle = rad(spec.cam.idleIntakeCentreDeg ?? spec.cam.intakeCentreDeg);
+      this.exhaustCentreIdle = rad(spec.cam.idleExhaustCentreDeg ?? spec.cam.exhaustCentreDeg);
+    } else {
+      this.intakeCentrePerf = this.exhaustCentrePerf = this.intakeCentreIdle = this.exhaustCentreIdle = 0;
+    }
     this.vvt = 0; // 0 = idle phasing, 1 = performance phasing
     this.intakeCentre = this.intakeCentreIdle;
     this.exhaustCentre = this.exhaustCentreIdle;
@@ -875,6 +910,7 @@ class EngineModel {
       return {
         tdc: (c.tdcDeg * PI) / 180, // compression TDC within the 4π cycle
         exhaust: c.exhaust,
+        rotor: c.rotor,
         soundAttenuation: c.soundAttenuation ?? 1,
         exhaustLength,
         delay: new DelayLine(Math.round((exhaustLength / SPEED_OF_SOUND) * fs)),
@@ -890,6 +926,17 @@ class EngineModel {
       };
     });
 
+    // Wankel rotary: each rotor's three working chambers run a full 4-stroke cycle per rotor
+    // revolution (1,080° of eccentric shaft) and share that rotor's intake/exhaust ports + runners.
+    // Chamber volume is exactly sinusoidal in the chamber phase φ = ⅔·θ_shaft, so the model runs
+    // its cycle clock (0..4π) in chamber phase; ports are timed by the rotor flanks, not cams.
+    this.rotary = spec.rotary || null;
+    this.phaseRatio = this.rotary ? 2 / 3 : 1;
+    this.sources = this.cyls; // what writeToSynthesizer listens to (cylinders or rotor ports)
+    if (this.rotary) this.setupRotary(spec, fs);
+
+    this.symmetricFlow = !!spec.symmetricFlow;
+    this.flowFlip = false;
     this.work = 0; // indicated work accumulator (J)
     this.peakPressure = 0;
     this.displacement = displacement * spec.cylinders.length;
@@ -936,6 +983,138 @@ class EngineModel {
     for (const cyl of this.cyls) {
       cyl.chamber.setVolume(this.cylinderVolume(cyl));
     }
+  }
+
+  setupRotary(spec, fs) {
+    const ro = this.rotary;
+    const ph = (shaftDeg) => ((shaftDeg * PI) / 180) * this.phaseRatio; // shaft degrees → chamber phase
+    // Port events in shaft degrees from compression TDC: power BDC 270°, overlap TDC 540°, intake BDC 810°
+    const port = (p, open, close) => ({
+      k: k28inH2O(p.flowCfm),
+      open: ph(open),
+      close: ph(close),
+      ramp: ph(p.rampDeg),
+      minRpm: p.openRpm ?? 0,
+    });
+    this.exhaustPort = port(ro.exhaust, 270 - ro.exhaust.openBbdc, 540 + ro.exhaust.closeAtdc);
+    if (ro.exhaust.apexSwept) this.apexSweptPort(this.exhaustPort, ro, ph);
+    this.intakePorts = ro.intake.map((p) => port(p, 540 + p.openAtdc, 810 + p.closeAbdc));
+    this.secondaryPorts = this.intakePorts.map((p) => (p.minRpm > 0 ? 0 : 1)); // valve positions
+    this.heatScale = ro.heatTransferScale ?? 1;
+    const it = spec.intake;
+    const units = [];
+    for (let r = 0; r < ro.rotors; r++) {
+      const intakeRunner = new GasSystem();
+      const vIn = it.headRunnerCc * CC + this.intakeRunnerArea * it.runnerLengthIn * INCH;
+      intakeRunner.initialize(ATM, vIn, T_AMBIENT);
+      intakeRunner.setGeometry(vIn / this.intakeRunnerArea, Math.sqrt(this.intakeRunnerArea), 1, 0);
+      const exhaustRunner = new GasSystem();
+      const headerLen = (spec.exhaustRunner.primaryLengthIn + 0.5 * (r + 1)) * INCH;
+      const vEx = spec.exhaustRunner.headRunnerCc * CC + this.exhaustRunnerArea * headerLen;
+      exhaustRunner.initialize(ATM, vEx, T_AMBIENT);
+      exhaustRunner.setGeometry(vEx / this.exhaustRunnerArea, Math.sqrt(this.exhaustRunnerArea), 1, 0);
+      const exhaustLength = 0.5 * (r + 1) * INCH + spec.exhaust.lengthIn * INCH;
+      units.push({
+        intakeRunner,
+        exhaustRunner,
+        exhaust: 0,
+        soundAttenuation: 1 - 0.02 * r,
+        exhaustLength,
+        delay: new DelayLine(Math.round((exhaustLength / SPEED_OF_SOUND) * fs)),
+        chambers: [],
+      });
+    }
+    for (const cyl of this.cyls) {
+      const u = units[cyl.rotor ?? 0];
+      u.exhaust = cyl.exhaust;
+      cyl.intakeRunner = u.intakeRunner;
+      cyl.exhaustRunner = u.exhaustRunner;
+      u.chambers.push(cyl);
+    }
+    this.rotorUnits = units;
+    this.sources = units;
+  }
+
+  /**
+   * Peripheral port uncovered by the apex seals. The leading apex reaches the port's near edge at EO
+   * and the trailing apex (120° of rotor behind) clears its far edge at EC, so the timing fixes the
+   * port's span on the trochoid: Δα = (EC − EO)/3 − 120°. Open area = ∫ port width over the arc length
+   * behind the apex (|dP/dα| = √(9e² + R² + 6eR·cos 2α)); the outline across the housing is a stadium of
+   * width/length `apexSwept.widthToLength` (an approximation — the 13B-REW port outline isn't published).
+   */
+  apexSweptPort(p, ro, ph) {
+    const R = ro.generatingRadiusMm;
+    const e = ro.eccentricityMm;
+    const ex = ro.exhaust;
+    const eo = 270 - ex.openBbdc;
+    const spanDeg = (ex.openBbdc + 270 + ex.closeAtdc) / 3 - 120;
+    const a0 = ((90 + eo / 3 + 60) * PI) / 180; // leading apex at EO (β = 90° + φ/2, apex = β + 60°)
+    const span = (spanDeg * PI) / 180;
+    const N = 256;
+    const arcAt = new Float64Array(N + 1);
+    for (let i = 1; i <= N; i++) {
+      const a = a0 + (span * (i - 0.5)) / N;
+      arcAt[i] = arcAt[i - 1] + Math.sqrt(9 * e * e + R * R + 6 * e * R * Math.cos(2 * a)) * (span / N);
+    }
+    const L = arcAt[N];
+    const W = L * ex.apexSwept.widthToLength;
+    const width = (x) => W - L + 2 * Math.sqrt(Math.max(0, (L / 2) ** 2 - (x - L / 2) ** 2));
+    const lut = new Float64Array(N + 1);
+    for (let i = 1; i <= N; i++) {
+      const xm = 0.5 * (arcAt[i - 1] + arcAt[i]);
+      lut[i] = lut[i - 1] + width(xm) * (arcAt[i] - arcAt[i - 1]);
+    }
+    for (let i = 0; i <= N; i++) lut[i] /= lut[N];
+    p.ramp = ph(3 * spanDeg); // apex travel across the port, in chamber phase
+    p.lut = lut;
+  }
+
+  /** Port open fraction (0..1) at chamber phase `rel`: the rotor flank sweeps across the port edges. */
+  portOpen(rel, p) {
+    if (rel <= p.open || rel >= p.close) return 0;
+    const a = Math.min(1, (rel - p.open) / p.ramp, (p.close - rel) / p.ramp);
+    if (p.lut) {
+      const x = a * (p.lut.length - 1);
+      const i = Math.min(p.lut.length - 2, x | 0);
+      return p.lut[i] + (p.lut[i + 1] - p.lut[i]) * (x - i);
+    }
+    return a * a * (3 - 2 * a);
+  }
+
+  /** Fluid sub-step for one rotor: its intake runner feeds whichever chambers face the intake port. */
+  rotorFlow(u, dt, runnerK) {
+    const ex = this.exhausts[u.exhaust];
+    const ir = u.intakeRunner;
+    const er = u.exhaustRunner;
+    flowBetween(runnerK, dt, this.plenum, ir, this.plenumArea, this.intakeRunnerArea, 1, 0);
+    ir.dissipateExcessVelocity();
+    for (const cyl of u.chambers) {
+      const ch = cyl.chamber;
+      const volume = ch.V;
+      const cylHeight = volume / this.boreArea;
+      // Long, thin rotary chamber: high surface/volume (heatTransferScale)
+      const surface = (cylHeight * PI * this.bore + this.boreArea * 2) * this.heatScale;
+      ch.E += (T_WALL - ch.temperature()) * surface * 100 * dt;
+      if (ch.E < 0) ch.E = 0;
+      let intakeFlow = 0;
+      if (cyl.intakeK > 0) {
+        intakeFlow = flowBetween(cyl.intakeK, dt, ir, ch, this.intakeRunnerArea, volume / cylHeight, 1, 0);
+        ir.dissipateExcessVelocity();
+        ch.dissipateExcessVelocity();
+      }
+      if (cyl.exhaustK > 0) {
+        flowBetween(cyl.exhaustK, dt, ch, er, volume / cylHeight, this.exhaustRunnerArea, 1, 0);
+        ch.dissipateExcessVelocity();
+        er.dissipateExcessVelocity();
+      }
+      ch.updateVelocity(dt, 0.5);
+      if (Math.abs(intakeFlow) > 1e-9 && cyl.lit) cyl.lit = false;
+      if (cyl.lit) this.burn(cyl, volume, dt);
+    }
+    flowBetween(this.primaryK, dt, er, ex.sys, this.exhaustRunnerArea, ex.collectorArea, 1, 0);
+    ir.updateVelocity(dt, this.intakeVelocityDecay);
+    er.updateVelocity(dt, this.exhaustVelocityDecay);
+    this.afterfire(er, dt);
   }
 
   /**
@@ -997,8 +1176,10 @@ class EngineModel {
   }
 
   cylinderVolume(cyl) {
-    // Slider-crank: piston drop from TDC
     const theta = this.cycleAngle - cyl.tdc;
+    // Wankel: V = Vmin + ½·Vd·(1 − cos φ) exactly (Vd = 3√3·R·e·b per chamber)
+    if (this.rotary) return this.chamberVolume + 0.5 * this.boreArea * this.stroke * (1 - Math.cos(theta));
+    // Slider-crank: piston drop from TDC
     const r = this.crankR;
     const l = this.rod;
     const sinT = Math.sin(theta);
@@ -1007,12 +1188,12 @@ class EngineModel {
   }
 
   pistonSpeedMean() {
-    return (2 * this.stroke * Math.abs(this.omega)) / (2 * PI);
+    return (2 * this.stroke * Math.abs(this.omega) * this.phaseRatio) / (2 * PI);
   }
 
   timingAdvance() {
     const rpm = (Math.abs(this.omega) * 60) / (2 * PI);
-    return (sampleTable(this.timing, rpm) * PI) / 180;
+    return ((sampleTable(this.timing, rpm) * PI) / 180) * this.phaseRatio; // table in shaft degrees
   }
 
   /**
@@ -1070,7 +1251,7 @@ class EngineModel {
     this.omega += (target - this.omega) * 0.0025;
     this.omegaFiltered += (this.omega - this.omegaFiltered) * 0.01;
     const prevCycle = this.cycleAngle;
-    this.cycleAngle += this.omega * this.dt;
+    this.cycleAngle += this.omega * this.dt * this.phaseRatio;
     if (this.cycleAngle >= 4 * PI) this.cycleAngle -= 4 * PI;
 
     // Firing events at (TDC − advance): inject fuel, then spark — unless the limiter or a
@@ -1133,6 +1314,15 @@ class EngineModel {
 
     // Volumes + valve flow coefficients
     const camAngle = this.cycleAngle * 0.5;
+    if (this.rotary) {
+      // Secondary intake ports: shutter valves open with load above their switch RPM (~0.15 s)
+      for (let i = 0; i < this.intakePorts.length; i++) {
+        const p = this.intakePorts[i];
+        if (p.minRpm <= 0) continue;
+        const target = rpmNow >= p.minRpm && this.throttlePlate > 0.5 ? 1 : 0;
+        this.secondaryPorts[i] += (target - this.secondaryPorts[i]) * Math.min(1, this.dt / 0.15);
+      }
+    }
     for (const cyl of this.cyls) {
       const v = this.cylinderVolume(cyl);
       // Indicated work ∮p·dV (used for dyno validation of the breathing model)
@@ -1140,6 +1330,18 @@ class EngineModel {
       this.work += p * (v - cyl.chamber.V);
       if (p > this.peakPressure) this.peakPressure = p;
       cyl.chamber.setVolume(v);
+      if (this.rotary) {
+        let rel = this.cycleAngle - cyl.tdc;
+        if (rel < 0) rel += 4 * PI;
+        cyl.exhaustK = this.exhaustPort.k * this.portOpen(rel, this.exhaustPort);
+        let k = 0;
+        for (let i = 0; i < this.intakePorts.length; i++) {
+          const pv = this.secondaryPorts[i];
+          if (pv > 0.001) k += this.intakePorts[i].k * pv * this.portOpen(rel, this.intakePorts[i]);
+        }
+        cyl.intakeK = k;
+        continue;
+      }
       // Overlap TDC sits 2π after compression TDC; lobe centres are relative to it
       const overlap = cyl.tdc + 2 * PI;
       const exCam = wrapPi(camAngle - 0.5 * (overlap - this.exhaustCentre));
@@ -1180,7 +1382,19 @@ class EngineModel {
       this.plenum.updateVelocity(fdt, this.intakeVelocityDecay);
 
       const runnerK = this.itb ? intakeAttenuation * this.runnerK : this.runnerK;
-      for (const cyl of this.cyls) this.chamberFlow(cyl, fdt, runnerK);
+      if (this.rotary) for (const u of this.rotorUnits) this.rotorFlow(u, fdt, runnerK);
+      else if (this.symmetricFlow) {
+        // Cylinders share the plenum and collectors, so a fixed update order gives the first ones a
+        // systematic head start (±2 % IMEP on the LFA). Alternating the direction cancels that bias.
+        const cs = this.cyls;
+        this.flowFlip = !this.flowFlip;
+        if (this.flowFlip) for (let c = cs.length - 1; c >= 0; c--) this.chamberFlow(cs[c], fdt, runnerK);
+        else for (let c = 0; c < cs.length; c++) this.chamberFlow(cs[c], fdt, runnerK);
+      } else for (const cyl of this.cyls) this.chamberFlow(cyl, fdt, runnerK);
+    }
+    if (turbo) {
+      turbo.engineRpm = rpmNow;
+      turbo.load = this.throttlePlate;
     }
     this.turboSignal = turbo ? turbo.update(this.dt, this.plenum.pressure()) * this.turboGain : 0;
     const attI = Math.min(Math.abs(this.omegaFiltered), 40) / 40;
@@ -1191,8 +1405,8 @@ class EngineModel {
     for (const ex of this.exhausts) ex.signal = 0;
     const att = Math.min(Math.abs(this.omegaFiltered), 40) / 40;
     const att3 = att * att * att;
-    const n = this.cyls.length;
-    for (const cyl of this.cyls) {
+    const n = this.sources.length;
+    for (const cyl of this.sources) {
       const r = cyl.exhaustRunner;
       const pulse =
         att3 *
@@ -1230,7 +1444,13 @@ class EngineModel {
     if (Math.abs(intakeFlow) > 1e-9 && cyl.lit) cyl.lit = false;
     this.afterfire(cyl.exhaustRunner, dt);
 
-    if (cyl.lit) {
+    if (cyl.lit) this.burn(cyl, volume, dt);
+  }
+
+  /** engine-sim flame-front propagation through the (cylindrical-equivalent) chamber. */
+  burn(cyl, volume, dt) {
+    const ch = cyl.chamber;
+    {
       const f = cyl.flame;
       const totalX = this.bore / 2;
       const totalY = volume / this.boreArea;
@@ -1254,9 +1474,35 @@ class EngineModel {
   }
 }
 
+/** RBJ-cookbook biquad (peaking / high-shelf / low-shelf), direct form I. */
+class Biquad {
+  constructor(type, f0, gainDb, q, fs) {
+    const A = Math.pow(10, gainDb / 40), w = (2 * PI * f0) / fs, c = Math.cos(w), sn = Math.sin(w);
+    let b0, b1, b2, a0, a1, a2;
+    if (type === 'peak') {
+      const al = sn / (2 * q);
+      [b0, b1, b2, a0, a1, a2] = [1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A];
+    } else {
+      const al = (sn / 2) * Math.sqrt((A + 1 / A) * (1 / q - 1) + 2), sq = 2 * Math.sqrt(A) * al;
+      if (type === 'highshelf') [b0, b1, b2, a0, a1, a2] = [A * (A + 1 + (A - 1) * c + sq), -2 * A * (A - 1 + (A + 1) * c), A * (A + 1 + (A - 1) * c - sq), A + 1 - (A - 1) * c + sq, 2 * (A - 1 - (A + 1) * c), A + 1 - (A - 1) * c - sq];
+      else [b0, b1, b2, a0, a1, a2] = [A * (A + 1 - (A - 1) * c + sq), 2 * A * (A - 1 - (A + 1) * c), A * (A + 1 - (A - 1) * c - sq), A + 1 + (A - 1) * c + sq, -2 * (A - 1 + (A + 1) * c), A + 1 + (A - 1) * c - sq];
+    }
+    this.b = [b0 / a0, b1 / a0, b2 / a0];
+    this.a = [a1 / a0, a2 / a0];
+    this.x1 = this.x2 = this.y1 = this.y2 = 0;
+  }
+  f(x) {
+    const y = this.b[0] * x + this.b[1] * this.x1 + this.b[2] * this.x2 - this.a[0] * this.y1 - this.a[1] * this.y2;
+    this.x2 = this.x1; this.x1 = x; this.y2 = this.y1; this.y1 = y;
+    return y;
+  }
+}
+
 // ---------------------------------------------------------------- engine-sim Synthesizer (pre-convolution)
 class SynthChannel {
   constructor(fs, p) {
+    // Optional per-engine tone correction (linear, so equivalent to reshaping the exhaust IR)
+    this.eq = (p.eq || []).map((e) => new Biquad(e.type, e.freqHz, e.gainDb, e.q ?? 0.707, fs));
     this.antialias = new ButterworthLowPass(1900, fs); // input anti-aliasing (engine-sim writeInput)
     this.jitter = new JitterFilter(10, 10000, fs);
     this.jitter.scale = p.jitter;
@@ -1266,6 +1512,7 @@ class SynthChannel {
     this.fs = fs;
   }
   f(x, p) {
+    for (let i = 0; i < this.eq.length; i++) x = this.eq[i].f(x);
     const fIn = this.jitter.f(this.antialias.f(x));
     const fDc = this.dc.f(fIn);
     const f = fIn - fDc;
@@ -1292,7 +1539,7 @@ class EngineSimProcessor extends AudioWorkletProcessor {
   onMessage(msg) {
     if (msg.type === 'configure') {
       this.model = new EngineModel(msg.spec, sampleRate);
-      this.params = { hfGain: msg.spec.synth.hfGain, airNoise: msg.spec.synth.airNoise, jitter: msg.spec.synth.jitter };
+      this.params = { hfGain: msg.spec.synth.hfGain, airNoise: msg.spec.synth.airNoise, jitter: msg.spec.synth.jitter, eq: msg.spec.synth.eq };
       this.channels = this.model.exhausts.map(() => new SynthChannel(sampleRate, this.params));
       if (this.pipe) this.model.setPipe(this.pipe);
     } else if (msg.type === 'pipe') {
@@ -1410,5 +1657,5 @@ if (typeof registerProcessor === 'function') {
   registerProcessor('engine-sim-leveler', EngineSimLevelerProcessor);
 }
 if (typeof module !== 'undefined') {
-  module.exports = { EngineModel, SynthChannel, ButterworthLowPass, EngineSimLevelerProcessor, Turbocharger, InductionSound, k28inH2O, kCarb, ATM };
+  module.exports = { EngineModel, SynthChannel, Biquad, ButterworthLowPass, EngineSimLevelerProcessor, Turbocharger, InductionSound, k28inH2O, kCarb, ATM };
 }

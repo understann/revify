@@ -87,6 +87,12 @@ export interface DrivetrainSnapshot {
   limitRpm: number;
   /** DCT upshift ignition cut (separate from the rev limiter). */
   shiftCut: boolean;
+  /** Manual gearbox: true = the car works the clutch for you (no stalling). */
+  autoClutch: boolean;
+  /** Set after the engine stalls, cleared on the next start. */
+  stalled: boolean;
+  /** Short driver-facing hint (clutch interlock, missed shift), or null. */
+  notice: string | null;
   intakeStageLabel: string;
   crankAngleDeg: number; // 0..720 continuous
   exhaustHeat: number;   // 0..1
@@ -97,6 +103,8 @@ export interface DrivetrainSnapshot {
 export class EngineDrivetrain {
   public profile: EngineProfile = ENGINES['porsche-gt3'];
   public lifecycle: EngineLifecycle = 'off';
+  /** Integral idle-air trim so every engine settles at its specified idle speed. */
+  private idleTrim = 0;
   public transmission: TransmissionMode = 'dct';
   public rpm = 0;
   public speedMs = 0;
@@ -115,6 +123,13 @@ export class EngineDrivetrain {
   private autoBlipTimer = 0;
   private autoBlipStrength = 0;
   private manualAutoClutchTimer = 0;
+  /** Manual gearbox clutch assist. Off = pedal-only friction clutch; the engine can stall. */
+  public autoClutch = true;
+  private clutchLocked = false;
+  private lastClutchPedal = 0;
+  private stalled = false;
+  private notice: string | null = null;
+  private noticeTimer = 0;
   private launchBite = 0; // 0..1 progressive 1st-gear clutch bite (~0.32s)
 
   private recentPeakThrottle = 0;
@@ -266,6 +281,7 @@ export class EngineDrivetrain {
     this.autoBlipTimer = 0;
     this.overrunWindowTimer = 0;
     this.launchBite = 0;
+    this.clutchLocked = false;
     this.endDynoMeasurement('aborted');
     if (this.dynoEnabled) this.dynoPhase = 'ready';
 
@@ -282,6 +298,9 @@ export class EngineDrivetrain {
 
   public stopEngine(): void {
     this.lifecycle = 'off';
+    this.stalled = false;
+    this.clutchLocked = false;
+    this.notice = null;
     this.rpm = 0;
     this.speedMs = 0;
     this.gear = 0;
@@ -296,8 +315,31 @@ export class EngineDrivetrain {
     if (this.dynoEnabled) this.dynoPhase = 'ready';
   }
 
+  /** Pedal-only clutch: manual gearbox with the assist switched off (never on the dyno). */
+  private get frictionClutch(): boolean {
+    return this.transmission === 'manual' && !this.autoClutch && !this.dynoEnabled;
+  }
+
+  private showNotice(text: string): void {
+    this.notice = text;
+    this.noticeTimer = 2.2;
+  }
+
+  public setAutoClutch(on: boolean): void {
+    this.autoClutch = on;
+    this.clutchLocked = false;
+  }
+
   public toggleIgnition(): void {
     if (this.lifecycle === 'off') {
+      // Clutch-start interlock: in gear the starter only turns with the pedal down
+      if (this.frictionClutch && this.gear > 0 && this.lastClutchPedal < 0.7) {
+        this.showNotice('Clutch in (Space) or Neutral (N) to start');
+        return;
+      }
+      this.stalled = false;
+      this.clutchLocked = false;
+      this.notice = null;
       this.lifecycle = 'cranking';
       this.crankTimer = this.profile.layout === 'v12' ? 0.38 : 0.44;
       this.rpm = 160;
@@ -327,6 +369,7 @@ export class EngineDrivetrain {
   public setNeutral(): void {
     if (this.dynoEnabled) return;
     this.gear = 0;
+    this.clutchLocked = false;
     this.shiftCutTimer = 0;
     this.autoBlipTimer = 0;
   }
@@ -335,8 +378,13 @@ export class EngineDrivetrain {
     if (this.dynoEnabled) return false;
     const spec = this.profile.transmissions[this.transmission];
     if (this.gear >= spec.gears.length) return false;
+    if (this.frictionClutch && this.lastClutchPedal < 0.6) {
+      this.showNotice('Clutch in (Space) to change gear');
+      return false;
+    }
 
     const prevGear = this.gear;
+    this.clutchLocked = false;
     const nextGear = this.gear + 1;
     this.gear = nextGear;
 
@@ -362,7 +410,7 @@ export class EngineDrivetrain {
           const targetRpm = this.wheelSpeedToEngineRpm(this.speedMs, nextGear);
           this.rpm = Math.max(this.profile.idleRpm, targetRpm);
         }
-      } else {
+      } else if (!this.frictionClutch) {
         this.manualAutoClutchTimer = 0.16;
       }
     }
@@ -374,6 +422,11 @@ export class EngineDrivetrain {
 
     const spec = this.profile.transmissions[this.transmission];
     const nextGear = this.gear - 1;
+    // Slipping out into neutral needs no clutch; selecting a lower gear does
+    if (this.frictionClutch && nextGear > 0 && this.lastClutchPedal < 0.6) {
+      this.showNotice('Clutch in (Space) to change gear');
+      return false;
+    }
 
     if (this.transmission === 'dct' && nextGear > 0 && this.speedMs > 1) {
       const projectedRpm = this.wheelSpeedToEngineRpm(this.speedMs, nextGear);
@@ -383,6 +436,7 @@ export class EngineDrivetrain {
     }
 
     this.gear = nextGear;
+    this.clutchLocked = false;
 
     if (this.lifecycle === 'running') {
       if (this.transmission === 'dct' && nextGear > 0) {
@@ -397,11 +451,89 @@ export class EngineDrivetrain {
           type: 'downshift_blip',
           intensity: this.autoBlipStrength,
         });
-      } else if (this.transmission === 'manual') {
+      } else if (this.transmission === 'manual' && !this.frictionClutch) {
         this.manualAutoClutchTimer = 0.16;
       }
     }
     return true;
+  }
+
+  private stall(): void {
+    this.lifecycle = 'off';
+    this.stalled = true;
+    this.clutchLocked = false;
+    this.sparkCut = false;
+    this.limiterCut = 0;
+    this.shiftCutTimer = 0;
+    this.autoBlipTimer = 0;
+    this.overrunWindowTimer = 0;
+    this.showNotice('Stalled! Clutch in (Space), then R to restart');
+  }
+
+  /**
+   * Two-inertia friction clutch: flywheel on one side, car (engine-referred) on the other.
+   * Capacity follows the pedal; while slipping the clutch passes ±capacity, and it locks
+   * when the slip speed crosses zero or the torque needed to stay locked fits the capacity.
+   */
+  private stepFrictionClutch(dt: number, engineTorqueNm: number, pedal: number, brake: number): void {
+    const p = this.profile;
+    const spec = p.transmissions[this.transmission];
+    const G = spec.gears[this.gear - 1] * spec.finalDrive;
+    const r = p.wheelRadiusM;
+    const eta = p.drivetrainEfficiency;
+    const I = p.flywheelInertia;
+    const m = p.vehicleMassKg;
+    const Jc = (m * r * r) / (G * G); // car inertia seen at the crank
+    let peak = 0;
+    for (const [, t] of p.torqueCurve) peak = Math.max(peak, t);
+    // Bite between 85% and 25% pedal travel; ~1.5× peak engine torque when fully engaged
+    const x = Math.min(1, Math.max(0, (0.85 - pedal) / 0.6));
+    const clutchCap = x * x * 1.5 * peak; // diaphragm spring: soft just past the bite point
+    // Tyre grip caps the torque the road can take; past it the wheels spin instead of the clutch
+    // slipping, which gives the same two-speed dynamics with the limit referred to the crank.
+    const gripN = 1.15 * m * 9.81 * 0.6;
+    const capacity = Math.min(clutchCap, (gripN * r) / (G * eta));
+    const toRad = (2 * Math.PI) / 60;
+    const rolling = p.rollingCoeff * m * 9.81;
+    const brakeN = brake * m * 12.6;
+
+    const n = Math.max(1, Math.ceil(dt / 0.002));
+    const h = dt / n;
+    let we = this.rpm * toRad;
+    let v = this.speedMs;
+    for (let i = 0; i < n; i++) {
+      // Resistances only oppose motion; at rest they hold the car up to their static limit
+      const resist = 0.5 * 1.225 * p.dragAreaCdA * v * v + rolling + brakeN;
+      if (this.clutchLocked) {
+        // Clutch torque that keeps both sides at the same speed
+        const tReq = (engineTorqueNm / I + (resist * G) / (r * m)) / (1 / I + (G * G * eta) / (r * r * m));
+        if (Math.abs(tReq) <= capacity) {
+          const drive = (tReq * G * eta) / r;
+          v = v <= 0 && drive <= resist ? 0 : Math.max(0, v + ((drive - resist) / m) * h);
+          we = (v * G) / r;
+          continue;
+        }
+        this.clutchLocked = false;
+      }
+      const slip = we - (v * G) / r;
+      const tc = capacity * Math.sign(slip);
+      const drive = (tc * G * eta) / r;
+      const weNext = Math.max(0, we + ((engineTorqueNm - tc) / I) * h);
+      const vNext = v <= 0 && drive <= resist ? 0 : Math.max(0, v + ((drive - resist) / m) * h);
+      const slipNext = weNext - (vNext * G) / r;
+      if (capacity > 0 && (slipNext === 0 || Math.sign(slipNext) !== Math.sign(slip))) {
+        // Slip crossed zero this substep: lock at the momentum-weighted common speed
+        const w = (I * weNext + Jc * ((vNext * G) / r)) / (I + Jc);
+        we = w;
+        v = (w * r) / G;
+        this.clutchLocked = true;
+      } else {
+        we = weNext;
+        v = vNext;
+      }
+    }
+    this.rpm = we / toRad;
+    this.speedMs = v;
   }
 
   public wheelSpeedToEngineRpm(speedMs: number, gear: number): number {
@@ -444,6 +576,12 @@ export class EngineDrivetrain {
     if (this.manualAutoClutchTimer > 0) {
       this.manualAutoClutchTimer = Math.max(0, this.manualAutoClutchTimer - dt);
     }
+    if (this.noticeTimer > 0) {
+      this.noticeTimer -= dt;
+      if (this.noticeTimer <= 0) this.notice = null;
+    }
+    this.lastClutchPedal = input.clutch;
+    const friction = this.frictionClutch;
 
     // Track recent peak throttle over ~350ms so smooth keyboard pedal release reliably triggers BOV & overrun
     if (input.throttle > this.recentPeakThrottle) {
@@ -460,6 +598,11 @@ export class EngineDrivetrain {
     if (this.gear === 0) {
       clutchDisengage = 1;
       this.launchBite = 0;
+      this.clutchLocked = false;
+    } else if (friction) {
+      // No assist: the pedal alone sets clutch capacity (see stepFrictionClutch)
+      clutchDisengage = input.clutch;
+      this.launchBite = 1;
     } else if (this.transmission === 'manual') {
       clutchDisengage = Math.max(input.clutch, this.manualAutoClutchTimer > 0 ? 0.92 : 0);
       if (this.gear === 1 && clutchDisengage < 0.8 && wheelMatchedRpm < this.rpm - 120) {
@@ -526,11 +669,17 @@ export class EngineDrivetrain {
 
       const idleError = p.idleRpm - this.rpm;
       const idleBaseFeedforward = 0.095;
+      // Slow integral trim (only while idling off-throttle) removes the proportional loop's droop
+      if (input.throttle < 0.02 && Math.abs(idleError) < 400) {
+        this.idleTrim = Math.min(0.2, Math.max(-0.05, this.idleTrim + (idleError / 420) * 0.5 * dt));
+      }
       const idleAssist =
         idleError > -60
-          ? Math.min(0.34, Math.max(0, idleBaseFeedforward + (idleError / 420) * 0.28))
+          ? Math.min(0.34, Math.max(0, idleBaseFeedforward + this.idleTrim + (idleError / 420) * 0.28))
           : 0;
-      const totalThrottle = Math.min(1, Math.max(effectiveThrottle, idleAssist));
+      // ECU anti-stall: extra idle air when a clutch engagement drags the engine below idle
+      const antiStall = friction && this.gear > 0 ? Math.min(0.45, Math.max(0, (idleError - 30) / 320) * 0.45) : 0;
+      const totalThrottle = Math.min(1, Math.max(effectiveThrottle, idleAssist + antiStall));
 
       // Rev limiter. Stationary + no load (neutral / clutch in) → the lower stationary limit.
       const stationary = this.speedMs < 0.8 && (this.gear === 0 || clutchDisengage > 0.5);
@@ -588,18 +737,27 @@ export class EngineDrivetrain {
         this.boostBar = 0;
       }
 
-      const maxTorque = sampleMaxTorqueNm(p, this.rpm);
+      // Below idle an engine runs out of torque fast; only the pedal-clutch mode can get there
+      const lugScale = friction
+        ? Math.min(1, Math.max(0, (this.rpm - 0.3 * p.idleRpm) / (0.35 * p.idleRpm)))
+        : 1;
+      const maxTorque = sampleMaxTorqueNm(p, this.rpm) * lugScale;
       const pumpingFrictionNm =
-        (p.layout === 'v12' ? 28 : p.layout === 'v8-hotv' ? 24 : 18) +
-        (this.rpm / p.redlineRpm) * (p.layout === 'v12' ? 115 : p.layout === 'v8-hotv' ? 96 : 78);
+        (p.layout === 'v12' ? 28 : p.layout === 'v10' ? 26 : p.layout === 'v8-hotv' ? 24 : 18) +
+        (this.rpm / p.redlineRpm) * (p.layout === 'v12' ? 115 : p.layout === 'v10' ? 105 : p.layout === 'v8-hotv' ? 96 : 78);
       const fuelCutScale = p.limiter.type === 'fuel-progressive' ? 1 - this.limiterCut : 1;
-      const combustionTorque = isSparkCut ? 0 : maxTorque * totalThrottle * fuelCutScale;
+      // Pedal-clutch mode: at low RPM a small throttle opening already fills the cylinders,
+      // so torque rises steeply with pedal (what makes a light-throttle pull-away possible)
+      const torqueThrottle = friction
+        ? Math.pow(totalThrottle, Math.min(1, Math.max(0.4, this.rpm / (0.55 * p.redlineRpm))))
+        : totalThrottle;
+      const combustionTorque = isSparkCut ? 0 : maxTorque * torqueThrottle * fuelCutScale;
       const netEngineTorque = combustionTorque - pumpingFrictionNm * (1 - totalThrottle * 0.35);
 
       torqueNm = Math.max(0, combustionTorque);
       load = isSparkCut
         ? -0.35
-        : Math.max(-1, Math.min(1, (combustionTorque - pumpingFrictionNm * 0.45) / maxTorque));
+        : Math.max(-1, Math.min(1, (combustionTorque - pumpingFrictionNm * 0.45) / Math.max(1, maxTorque)));
 
       // Overrun exhaust burbles (only on high-RPM throttle lift with hot exhaust)
       if (
@@ -641,6 +799,8 @@ export class EngineDrivetrain {
 
       if (dynoRun) {
         this.stepDynoRollers(dt, isSparkCut || this.sparkCut); // pull ends when the limiter engages (either type)
+      } else if (friction && this.gear > 0) {
+        this.stepFrictionClutch(dt, netEngineTorque, input.clutch, input.brake);
       } else if (this.gear === 0 || clutchCoupling < 0.05) {
         const angularAccel = netEngineTorque / p.flywheelInertia;
         this.rpm += ((angularAccel * 60) / (2 * Math.PI)) * dt;
@@ -678,11 +838,15 @@ export class EngineDrivetrain {
         }
       }
 
-      if (this.rpm < 600) {
+      if (friction) {
+        // Dragged below the speed where it can keep firing → stall
+        if (this.rpm < Math.min(500, p.idleRpm * 0.5)) this.stall();
+      } else if (this.rpm < 600) {
         this.rpm = 600 + (p.idleRpm - 600) * Math.min(1, dt * 8);
       }
-      if (this.rpm > p.redlineRpm + 260) {
-        this.rpm = p.redlineRpm + 260;
+      const rpmCeiling = Math.max(p.redlineRpm, p.limiterCutRpm) + 260; // LFA: limiter sits above redline
+      if (this.rpm > rpmCeiling) {
+        this.rpm = rpmCeiling;
       }
     }
 
@@ -694,6 +858,11 @@ export class EngineDrivetrain {
     if (this.lifecycle === 'running') {
       if (p.isTwinTurbo) {
         intakeStageLabel = `${this.boostBar.toFixed(2)} bar`;
+        if (p.sequentialTurboRpm) {
+          // Same staging rule as the physics model: secondary joins above the switch RPM under load
+          const twin = this.rpm >= p.sequentialTurboRpm && effectiveThrottle > 0.6;
+          intakeStageLabel += twin ? ' · Twin' : ' · Primary';
+        }
       } else if (p.layout === 'v12') {
         // Sliding intake tracts: same schedule the physics audio model uses
         const tractIn = variableTractLengthIn(p.id, this.rpm);
@@ -733,6 +902,9 @@ export class EngineDrivetrain {
       limiterCut: this.lifecycle === 'running' ? this.limiterCut : 0,
       limitRpm: this.limitRpm || p.limiterCutRpm,
       shiftCut: this.shiftCutTimer > 0,
+      autoClutch: this.autoClutch,
+      stalled: this.stalled,
+      notice: this.notice,
       intakeStageLabel,
       crankAngleDeg: this.crankAngleDeg,
       exhaustHeat: this.exhaustHeat,

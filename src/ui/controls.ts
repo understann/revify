@@ -6,6 +6,7 @@ export interface ControlCallbacks {
   onNeutral: () => void;
   onToggleIgnition: () => void;
   onDynoPull?: () => void;
+  onToggleAutoClutch?: () => void;
   onFirstInteraction: () => void;
 }
 
@@ -82,6 +83,7 @@ export class CockpitControls {
         code === 'Space' ||
         code === 'KeyR' ||
         code === 'KeyD' ||
+        code === 'KeyC' ||
         code === 'Enter';
 
       if (relevant) {
@@ -105,6 +107,8 @@ export class CockpitControls {
         this.callbacks.onToggleIgnition();
       } else if (code === 'KeyD') {
         this.callbacks.onDynoPull?.();
+      } else if (code === 'KeyC') {
+        this.callbacks.onToggleAutoClutch?.();
       }
     });
 
@@ -177,9 +181,12 @@ export class CockpitControls {
     this.brake += (brakeTarget - this.brake) * Math.min(1, dt * 10.0);
     if (this.brake < 0.005 && !wantBrake) this.brake = 0;
 
-    const clutchTarget = wantClutch ? 1 : 0;
-    this.clutch += (clutchTarget - this.clutch) * Math.min(1, dt * 14.0);
-    if (this.clutch < 0.005 && !wantClutch) this.clutch = 0;
+    // Clutch goes down fast but comes back up at a steady ~0.9 s, so the bite point can be fed in
+    if (wantClutch) {
+      this.clutch += (1 - this.clutch) * Math.min(1, dt * 14.0);
+    } else {
+      this.clutch = Math.max(0, this.clutch - dt / 0.9);
+    }
 
     this.btnThrottle?.classList.toggle('is-pressed', wantThrottle);
     this.btnBrake?.classList.toggle('is-pressed', wantBrake);
